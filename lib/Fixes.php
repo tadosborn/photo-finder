@@ -73,6 +73,7 @@ final class Fixes {
             'color'                   => ['Colour corrected', 'on this PC', ['colour']],
             default                   => self::allFixes((string)($job['label'] ?? ''), $engine, (array)($job['batch_steps'] ?? [])),
         };
+        if (($job['size'] ?? '') === '4K' && str_contains($where, 'cloud AI')) $where .= ' at 4K';
         $set = is_array($job['settings'] ?? null) && ($kind === 'color' || str_starts_with($kind, 'fixed')) ? $job['settings'] : null;
         $t = $set ? self::settingsText($set) : '';
         $detail = $t === '' ? '' : ($kind === 'color' ? $t : 'colour: ' . $t);

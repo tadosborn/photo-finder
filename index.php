@@ -4719,7 +4719,8 @@ async function dbRefresh(auto = false) {
   }
   const cost = db.op === 'enlarge' ? s.up_cloud_cost : s.cloud_cost;
   cb.disabled = C.state === 'running' || !cloudOk;
-  cb.title = cloudOk ? '' : 'The cloud AI draws at 2K (2048 px): this photo is already that large.';
+  cb.title = !cloudOk ? 'The cloud AI draws at 2K (2048 px): this photo is already that large.'
+    : s.cloud_4k && db.op !== 'enlarge' ? 'This photo is over 2K, so the cloud AI draws it at 4K (it would come back smaller at 2K).' : '';
   cb.dataset.kind = o.cloud;
   cb.dataset.label = C.state === 'running' ? 'Cloud AI working…'
     : `${db.op === 'enlarge' ? 'Enlarge with cloud AI' : 'Try cloud AI'}${C.state === 'done' ? ' again' : ''} (${cost})`;
@@ -5105,14 +5106,16 @@ function rvRender() {
     const mark = kind => (ai && ai.kind === kind ? ' ★ AI pick' : '') + (ai && (ai.distorted || []).includes(kind) ? ' ⚠ faces distorted (AI)' : '');
     thumbs.appendChild(rvThumb(it.id, it.v, done ? 'Now: ' + done.name : 'Original' + (it.width ? ` · ${it.width}×${it.height}` : '') + (chosen ? '' : ' · keep'),
       '', !chosen && !done, !!done, () => pick('')));
-    it.versions.forEach(v => thumbs.appendChild(rvThumb(v.saved_id, v.v, v.label + (v.width ? ` · ${v.width}×${v.height}` : '') + (v.exists ? '' : ' (copy gone)') + mark(v.kind),
+    it.versions.forEach(v => thumbs.appendChild(rvThumb(v.saved_id, v.v, v.label + (v.width ? ` · ${v.width}×${v.height}` : '') + (v.smaller ? ' · smaller than the original' : '') + (v.exists ? '' : ' (copy gone)') + mark(v.kind),
       v.kind, chosen === v.kind, !!done || !v.exists, () => pick(v.kind))));
     row.append(head, thumbs);
     if (it.ai) {
       const why = document.createElement('div');
       why.className = 'q-line q-mute';
       why.textContent = it.ai.error ? 'AI pick failed: ' + it.ai.error
-        : (it.ai.kind === 'original' ? 'AI pick: keep the original. ' : 'AI pick (chosen for you unless you change it): ') + (it.ai.reason || '');
+        : (it.ai.kind === 'original' ? 'AI pick: keep the original. '
+          : it.versions.some(v => v.kind === it.ai.kind && v.smaller) ? 'AI pick (smaller than the original, so yours to choose): '
+          : 'AI pick (chosen for you unless you change it): ') + (it.ai.reason || '');
       row.appendChild(why);
     }
     body.appendChild(row);
@@ -5151,7 +5154,7 @@ async function rvLoad(page) {
     // The AI's picks start out chosen; whatever the user clicks wins.
     rv.data.items.forEach(it => {
       if (rv.touched.has(it.id) || it.replaced || !it.ai || it.ai.error || it.ai.kind === 'original') return;
-      if (it.versions.some(v => v.kind === it.ai.kind && v.exists)) rv.choices.set(it.id, it.ai.kind);
+      if (it.versions.some(v => v.kind === it.ai.kind && v.exists && !v.smaller)) rv.choices.set(it.id, it.ai.kind);
     });
     rv.page = rv.data.page;
   } catch (e) { $('#rvSub').textContent = e.message; }
@@ -5254,13 +5257,15 @@ function bEstimate() {
   const engine = $('#bEngine').value, o = bs.opts || {};
   const local = engine !== 'cloud', cloud = engine !== 'local';
   const cloudSide = o.cloud_side || 2048;
-  let s = 0, calls = 0, cost = 0;
+  let s = 0, calls = 0, cost = 0, big = 0;
   rows.forEach(r => {
     const w = r.width || 1600, h = r.height || 1200;
+    const over = cloud && w * h > (o.cloud_2k_pixels || 4300000);   // over 2K: left out of cloud AI (lib/Deblur.php)
+    if (over) big++;
     const many = ['#bDeblur', '#bColor', '#bEnlarge'].filter(x => $(x).checked).length > 1;   // each on its own, and all together
     if ($('#bDeblur').checked) {
       if (local) s += Math.ceil(w / 448) * Math.ceil(h / 448) * 6;
-      if (cloud) { s += 30; calls++; cost += o.cloud_price || 0.05; }
+      if (cloud && !over) { s += 30; calls++; cost += o.cloud_price || 0.05; }
     }
     if ($('#bColor').checked) s += many ? 6 : 3;
     if ($('#bEnlarge').checked) {
@@ -5272,7 +5277,8 @@ function bEstimate() {
     ? 'Free: everything runs on this PC; nothing is sent anywhere.'
     : (engine === 'chain' ? 'Removes blur on this PC first, then cloud AI redraws that result; small photos are enlarged both ways. Every version is kept, to compare.'
       : 'Removing blur and enlarging go to Google\'s Gemini (the photo is sent, as with "Try cloud AI"). Colour correction stays on this PC.')
-      + ` Cloud AI: about ${calls.toLocaleString()} ${calls === 1 ? 'request' : 'requests'}, about $${cost.toFixed(2)}, billed to your Google account.`;
+      + ` Cloud AI: about ${calls.toLocaleString()} ${calls === 1 ? 'request' : 'requests'}, about $${cost.toFixed(2)}, billed to your Google account.`
+      + (big && engine !== 'local' ? ` ${big.toLocaleString()} ${big === 1 ? 'photo is' : 'photos are'} over 2K: cloud AI would return ${big === 1 ? 'it' : 'them'} smaller, so the batch leaves ${big === 1 ? 'it' : 'them'} out of cloud AI. Choose the ones worth it in Compare (sent at 4K).` : '');
   const ticked = ['#bDeblur', '#bColor', '#bEnlarge'].filter(x => $(x).checked).length;
   $('#bAll').checked = ticked === 3;
   $('#bAll').indeterminate = ticked > 0 && ticked < 3;

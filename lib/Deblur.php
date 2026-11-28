@@ -99,10 +99,20 @@ final class Deblur {
     /** Gemini draws "2K" pictures (2048 px for a square one; 2400 × 1792 for 4:3, as it returned
      *  for real photos): only photos under 2048 px on the long side gain from its enlargement. */
     public const CLOUD_ENLARGE_SIDE = 2048;
+    /** Gemini's 2K pictures are 4.2-4.3 MP (2528 x 1696 for 3:2, 2400 x 1792 for 4:3, 2752 x 1536 for
+     *  16:9, 2048 x 2048 for 1:1): a photo with more pixels would come back smaller. Such photos are
+     *  "over 2K": batches leave them out of cloud AI (the user chooses them one by one in Compare, where
+     *  they are sent at 4K if the model offers it), and a batch never replaces an original with a
+     *  smaller version by itself. */
+    public const CLOUD_2K_PIXELS = 4_300_000;
+    /** The largest side sent to Gemini for a 4K picture. */
+    private const CLOUD_MAX_SIDE_4K = 4096;
 
     /** Gemini image-editing models offered in Settings (prices from Google's pricing page, Nov 2026). */
     public const GEMINI_MODELS = [
-        'gemini-nano-banana-2.1' => ['label' => 'Nano Banana 2.1, 2K', 'size' => '2K', 'cost' => 'about $0.05 per photo', 'price' => 0.05],
+        'gemini-nano-banana-2.1' => ['label' => 'Nano Banana 2.1, 2K', 'size' => '2K', 'cost' => 'about $0.05 per photo', 'price' => 0.05,
+            // For a photo over 2K (CLOUD_2K_PIXELS), chosen in Compare: 4K, $0.113 per picture (Google's pricing page, Nov 2026).
+            'large' => ['label' => 'Nano Banana 2.1, 4K', 'size' => '4K', 'cost' => 'about $0.11 per photo, at 4K', 'price' => 0.113]],
         'gemini-3.1-flash-lite-image' => ['label' => 'Nano Banana 2 Lite, 1K (cheaper, smaller)', 'size' => '1K', 'cost' => 'about $0.03 per photo', 'price' => 0.03],
     ];
     public const GEMINI_DEFAULT = 'gemini-nano-banana-2.1';
@@ -453,6 +463,8 @@ final class Deblur {
         $m = self::cloudModel();
         $um = self::upCloudModel();
         $row = Db::getById($id);
+        $large = $row && self::overTwoK($row) && isset(self::GEMINI_MODELS[$m]['large']);
+        $cm = $large ? self::GEMINI_MODELS[$m]['large'] : self::GEMINI_MODELS[$m];
         $out = [
             'ready' => self::isReady(),
             'up_ready' => self::isUpscaleReady(),
@@ -460,8 +472,9 @@ final class Deblur {
             'download_mb' => (int)round(self::packBytes() / 1048576),
             'up_download_mb' => max(1, (int)round(self::setupBytes('enlarge') / 1048576)),
             'cloud_key' => self::hasCloudKey(),
-            'cloud_model' => self::GEMINI_MODELS[$m]['label'],
-            'cloud_cost' => self::GEMINI_MODELS[$m]['cost'],
+            'cloud_model' => $cm['label'],
+            'cloud_cost' => $cm['cost'],
+            'cloud_4k' => $large,
             'up_cloud_model' => self::GEMINI_MODELS[$um]['label'],
             'up_cloud_cost' => self::GEMINI_MODELS[$um]['cost'],
             'enlarge' => $row ? self::enlargeInfo($row) : null,
@@ -499,25 +512,35 @@ final class Deblur {
                     throw new RuntimeException('The result from this PC is gone. Fix it on this PC again first.');
                 }
             }
-            [$bin, $info, $model] = self::cloudImage($src, $kind);
+            // One photo, chosen by the user: a photo over 2K is drawn at 4K (when the model offers it).
+            [$bin, $info, $model, $size] = self::cloudImage($src, $kind, self::overTwoK($row));
             $out = self::jobFile($id, $kind, 'jpg');
             file_put_contents($out, $bin);
             $state = ['state' => 'done', 'started' => $state['started'], 'seconds' => time() - $state['started'], 'model' => $model,
-                      'width' => (int)$info[0], 'height' => (int)$info[1], 'updated' => time()];
+                      'size' => $size, 'width' => (int)$info[0], 'height' => (int)$info[1], 'updated' => time()];
         } catch (Throwable $e) {
             $state = ['state' => 'error', 'error' => $e->getMessage(), 'updated' => time()];
         }
         self::writeJson($jf, $state);
     }
 
+    /** Photo $row is over 2K (CLOUD_2K_PIXELS): Gemini's 2K picture of it would be smaller. */
+    public static function overTwoK(array $row): bool {
+        [$w, $h] = pf_image_size((string)($row['path'] ?? '')) ?? [(int)($row['width'] ?? 0), (int)($row['height'] ?? 0)];
+        return $w * $h > self::CLOUD_2K_PIXELS;
+    }
+
     /** Photo file $src sent to Google's Gemini for $kind ('cloud' / 'chain': remove blur, 'up_cloud':
-     *  enlarge), upright. Returns [JPEG bytes, getimagesize of them, model]. */
-    private static function cloudImage(string $src, string $kind): array {
+     *  enlarge), upright; $large (a photo over 2K) asks for the model's 4K size when it has one.
+     *  Returns [JPEG bytes, getimagesize of them, model, size asked for]. */
+    private static function cloudImage(string $src, string $kind, bool $large = false): array {
         $s = pf_load_settings();
         $key = trim((string)($s['gemini_api_key'] ?? ''));
         if ($key === '') throw new RuntimeException('No Google Gemini API key is set.');
         $model = $kind === 'up_cloud' ? self::upCloudModel() : self::cloudModel();
-        [$jpeg, $w, $h] = self::cloudInput($src);
+        $big = $large && isset(self::GEMINI_MODELS[$model]['large']);
+        $size = $big ? self::GEMINI_MODELS[$model]['large']['size'] : self::GEMINI_MODELS[$model]['size'];
+        [$jpeg, $w, $h] = self::cloudInput($src, $big ? self::CLOUD_MAX_SIDE_4K : self::CLOUD_MAX_SIDE);
         $body = [
             'model' => $model,
             'input' => [
@@ -525,7 +548,7 @@ final class Deblur {
                 ['type' => 'image', 'mime_type' => 'image/jpeg', 'data' => base64_encode($jpeg)],
             ],
             'response_format' => ['type' => 'image', 'mime_type' => 'image/jpeg', 'aspect_ratio' => self::nearestRatio($w, $h),
-                                  'image_size' => self::GEMINI_MODELS[$model]['size']],
+                                  'image_size' => $size],
         ];
         $url = self::geminiUrl($s);
         $ch = curl_init($url);
@@ -561,7 +584,7 @@ final class Deblur {
             $bin = (string)ob_get_clean();
             $info = getimagesizefromstring($bin);
         }
-        return [$bin, $info, $model];
+        return [$bin, $info, $model, $size];
     }
 
     /** settings 'gemini_url' overrides the endpoint for tests (https, or an address on this PC). */
@@ -577,17 +600,17 @@ final class Deblur {
     /** The photo as a JPEG of at most CLOUD_MAX_SIDE px, turned the way it is shown (its EXIF
      *  Orientation applied), so the AI sees it upright and draws it upright; save() then marks
      *  the result Orientation 1. */
-    private static function cloudInput(string $path): array {
+    private static function cloudInput(string $path, int $max = self::CLOUD_MAX_SIDE): array {
         $info = @getimagesize($path);
         if (!$info) throw new RuntimeException('This photo cannot be read.');
         [$w, $h] = $info;
         $o = self::orientation($path);
-        if ($o === 1 && $info[2] === IMAGETYPE_JPEG && max($w, $h) <= self::CLOUD_MAX_SIDE && filesize($path) < 12_000_000) {
+        if ($o === 1 && $info[2] === IMAGETYPE_JPEG && max($w, $h) <= $max && filesize($path) < 12_000_000) {
             return [(string)file_get_contents($path), $w, $h];
         }
         $src = @imagecreatefromstring((string)file_get_contents($path));
         if (!$src) throw new RuntimeException('This photo cannot be read.');
-        $im = Enhance::orient(Enhance::fit($src, self::CLOUD_MAX_SIDE), $o);
+        $im = Enhance::orient(Enhance::fit($src, $max), $o);
         ob_start();
         imagejpeg($im, null, 92);
         return [(string)ob_get_clean(), imagesx($im), imagesy($im)];
@@ -840,7 +863,7 @@ final class Deblur {
         return ['cloud' => self::hasCloudKey(), 'local_ready' => self::isReady(), 'up_ready' => self::isUpscaleReady(),
                 'cloud_price' => (float)(self::GEMINI_MODELS[self::cloudModel()]['price'] ?? 0.05),
                 'up_cloud_price' => (float)(self::GEMINI_MODELS[self::upCloudModel()]['price'] ?? 0.05),
-                'cloud_side' => self::CLOUD_ENLARGE_SIDE];
+                'cloud_side' => self::CLOUD_ENLARGE_SIDE, 'cloud_2k_pixels' => self::CLOUD_2K_PIXELS];
     }
 
     /** Ask the runner to stop: the step in progress is ended, the rest is not started. */
@@ -923,6 +946,13 @@ final class Deblur {
             if (!$tick($step)) throw new DeblurCancelled();
             file_put_contents($to, self::cloudImage($in, $kind)[0]);
         };
+        // A photo over 2K would come back smaller from cloud AI: the user decides on those one by one
+        // (Compare, at 4K), so a batch leaves them out of cloud AI.
+        $big = $engine !== 'local' && self::overTwoK($row);
+        if ($big) {
+            [$bw, $bh] = pf_image_size($orig) ?? [(int)$row['width'], (int)$row['height']];
+            $notes[] = "over 2K ({$bw}×{$bh}), so not sent to cloud AI: choose it in Compare if it is worth it";
+        }
 
         // Each fix on its own (on this PC, then cloud AI on that result, or cloud AI only).
         if (in_array('deblur', $steps, true)) {
@@ -930,11 +960,12 @@ final class Deblur {
                 $deblur($orig, "$work/$id-d.jpg", 'removing blur');
                 $out['local'] = ["$work/$id-d.jpg", 'blur removed'];
             }
-            if ($engine === 'chain') {
+            if ($big) {
+                // over 2K: no cloud AI (see above)
+            } elseif ($engine === 'chain') {
                 $cloud("$work/$id-d.jpg", 'chain', "$work/$id-dx.jpg", 'cloud AI on the result from this PC');
                 $out['chain'] = ["$work/$id-dx.jpg", 'blur removed, then redrawn by cloud AI'];
-            }
-            if ($engine === 'cloud') {
+            } elseif ($engine === 'cloud') {
                 $cloud($orig, 'cloud', "$work/$id-dc.jpg", 'cloud AI removing blur');
                 $out['cloud'] = ["$work/$id-dc.jpg", 'blur removed by cloud AI'];
             }
@@ -961,7 +992,7 @@ final class Deblur {
 
         // All of them in turn, when more than one applies.
         if (count($out) > 1) {
-            $blur = $engine === 'cloud' ? 'cloud' : ($engine === 'chain' ? 'chain' : 'local');   // the blur fix the chosen way gave
+            $blur = $big ? 'local' : ($engine === 'cloud' ? 'cloud' : ($engine === 'chain' ? 'chain' : 'local'));   // the blur fix the chosen way gave
             $cur = $out[$blur][0] ?? '';
             $parts = $cur !== '' ? [$out[$blur][1]] : [];
             $fixSet = null;   // the all-fixes version's colour settings
@@ -1197,6 +1228,14 @@ final class Deblur {
             try {
                 $row = Db::getById($id);
                 if (!$row) throw new RuntimeException('The photo is no longer in the index.');
+                // Never a smaller picture by itself: that one waits in the review for the user.
+                $ver = null;
+                foreach ($it['versions'] ?? [] as $v) if ($v['kind'] === $ai['kind']) $ver = $v;
+                [$ow, $oh] = pf_image_size((string)$row['path']) ?? [(int)$row['width'], (int)$row['height']];
+                if ($ver && (int)$ver['width'] * (int)$ver['height'] < $ow * $oh) {
+                    $it['note'] = rtrim((string)($it['note'] ?? ''), '.') . ". The AI's pick is smaller than the original ({$ver['width']}×{$ver['height']}, the original {$ow}×{$oh}), so it was not used: it waits in the review for you.";
+                    return $it;
+                }
                 $res = self::save($row, (string)$ai['kind'], 'replace', ['pick' => 'auto']);
                 $rec['items'][$id] = ['kind' => (string)$ai['kind'], 'name' => $res['name'], 'at' => time(), 'auto' => true];
                 $label = '';
@@ -1245,12 +1284,19 @@ final class Deblur {
         $kept = self::batchKept((string)$b['id']);
         $finished = array_values(array_filter($b['items'] ?? [], fn($i) => ($i['state'] ?? '') === 'done' && !empty($i['versions'])));
         $pending = array_values(array_filter($finished, fn($i) => !isset($replaced[(string)$i['id']]) && !isset($kept[(string)$i['id']])));
+        // A version with fewer pixels than its photo is "smaller": the user decides on those one by
+        // one, so "Use every AI pick" leaves them out.
+        $px = function (string $id): int {
+            $r = Db::getById($id);
+            [$w, $h] = $r ? (pf_image_size((string)$r['path']) ?? [(int)$r['width'], (int)$r['height']]) : [0, 0];
+            return $w * $h;
+        };
         $picks = [];
         foreach ($pending as $it) {
             $k = (string)($it['ai']['kind'] ?? '');
             if ($k === '' || $k === 'original' || !empty($it['ai']['error'])) continue;
             foreach ($it['versions'] as $v) {
-                if ($v['kind'] !== $k) continue;
+                if ($v['kind'] !== $k || (int)$v['width'] * (int)$v['height'] < $px((string)$it['id'])) continue;
                 $vr = $v['saved_id'] !== '' ? Db::getById($v['saved_id']) : null;
                 if ($vr && is_file((string)$vr['path'])) $picks[] = ['id' => (string)$it['id'], 'kind' => $k];
             }
@@ -1260,11 +1306,13 @@ final class Deblur {
         $items = [];
         foreach (array_slice($done, $page * $per, $per) as $it) {
             $row = Db::getById((string)$it['id']);
+            $opx = $row && !isset($replaced[(string)$it['id']]) ? $px((string)$it['id']) : 0;
             $vs = [];
             foreach ($it['versions'] as $v) {
                 $vr = $v['saved_id'] !== '' ? Db::getById($v['saved_id']) : null;
                 $v['exists'] = $vr && is_file((string)$vr['path']);
                 $v['v'] = $vr ? (int)$vr['mtime'] : 0;
+                $v['smaller'] = $opx > 0 && (int)$v['width'] * (int)$v['height'] < $opx;
                 $vs[] = $v;
             }
             $items[] = ['id' => (string)$it['id'], 'name' => (string)$it['name'], 'path' => (string)$it['path'],
