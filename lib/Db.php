@@ -176,6 +176,12 @@ final class Db {
                 if (is_string($p) && $p !== $kept) $mark->execute([':p' => $p]);
             }
         }
+        // What fixed the photo, oldest first (lib/Fixes.php): the gallery's mark and the photo view's list.
+        if (!in_array('fixes', $colNames, true)) {
+            $pdo->exec('ALTER TABLE images ADD COLUMN fixes TEXT');
+            require_once __DIR__ . '/Fixes.php';
+            Fixes::backfill($pdo);
+        }
         foreach (['faces_scanned_at' => 'INTEGER', 'faces_meta' => 'TEXT', 'regions_extra' => 'TEXT'] as $col => $type) {
             if (!in_array($col, $colNames, true)) {
                 $pdo->exec("ALTER TABLE images ADD COLUMN {$col} {$type}");
@@ -728,11 +734,12 @@ final class Db {
     }
 
     /** $since > 0: only photos updated (updated_at) at or after that Unix time. $only 'fixed': only
-     *  photos a fix replaced (their original kept beside them). */
+     *  photos a fix replaced (their original kept beside them); 'fixed:<step>' only those whose
+     *  fixes include that kind of change (Fixes::STEPS: blur, colour, enlarge, cloud, smaller). */
     public static function search(string $query, int $limit = 100, int $offset = 0, string $sort = 'new', int $since = 0, string $only = ''): array {
         $query = trim($query);
         $date = "COALESCE(NULLIF(i.taken_at, ''), NULLIF(i.folder_year, ''))";
-        $cols = "i.id, i.path, i.description, i.tags, i.faces, i.width, i.height, i.lat, i.lon, i.taken_at, i.updated_at, {$date} AS sort_date";
+        $cols = "i.id, i.path, i.description, i.tags, i.faces, i.width, i.height, i.lat, i.lon, i.taken_at, i.updated_at, i.fixes, {$date} AS sort_date";
         $order = match ($sort) {
             'old'       => "({$date} IS NULL), {$date} ASC, i.path",
             'folder'    => 'i.path',
@@ -741,7 +748,10 @@ final class Db {
             default     => "({$date} IS NULL), {$date} DESC, i.path",
         };
         // Inlined as an int: PDO binds as TEXT, and an INTEGER column compares less than any TEXT.
-        $recent = ($since > 0 ? ' AND i.updated_at >= ' . $since : '') . ($only === 'fixed' ? ' AND i.replaced_with IS NOT NULL' : '');
+        $fixed = $only === 'fixed' || str_starts_with($only, 'fixed:');
+        if ($fixed && $only !== 'fixed') require_once __DIR__ . '/Fixes.php';
+        $recent = ($since > 0 ? ' AND i.updated_at >= ' . $since : '') . ($fixed ? ' AND i.replaced_with IS NOT NULL' : '')
+            . ($fixed && $only !== 'fixed' ? Fixes::stepSql(substr($only, 6)) : '');
         $page = function (PDOStatement $stmt) use ($limit, $offset): array {
             $stmt->bindValue(':n', $limit, PDO::PARAM_INT);
             $stmt->bindValue(':o', $offset, PDO::PARAM_INT);

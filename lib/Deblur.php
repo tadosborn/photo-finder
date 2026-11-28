@@ -8,6 +8,7 @@ require_once __DIR__ . '/Exif.php';
 require_once __DIR__ . '/Exporter.php';
 require_once __DIR__ . '/Thumb.php';
 require_once __DIR__ . '/Enhance.php';
+require_once __DIR__ . '/Fixes.php';
 
 /**
  * Fix blur and Enlarge: a sharper, or a larger, version of a photo, on this PC or with Google's Gemini.
@@ -646,8 +647,9 @@ final class Deblur {
 
     /** Write the job's result with the original's metadata: as a copy next to the original
      *  ('copy'), or in its place ('replace': the original goes to the Recycle Bin first, the
-     *  photo keeps its name, description and place in the index). */
-    public static function save(array $row, string $kind, string $mode = 'copy'): array {
+     *  photo keeps its name, description and place in the index). $how goes into the fix's record
+     *  (Fixes): ['pick' => 'auto'|'ai'] when it is the AI's pick. */
+    public static function save(array $row, string $kind, string $mode = 'copy', array $how = []): array {
         if (!in_array($kind, self::KINDS, true)) throw new InvalidArgumentException('Unknown kind.');
         if ($mode === 'replace' && !Enhance::canReplace((string)$row['path'])) {
             throw new RuntimeException('Replacing works for JPEG photos only. Save as a copy instead.');
@@ -659,6 +661,7 @@ final class Deblur {
         if ($mode === 'copy' && !empty($job['saved'])) throw new RuntimeException('This result is already saved as "' . $job['saved'] . '".');
         $path = (string)$row['path'];
         if (!is_file($path)) throw new RuntimeException('The photo is no longer on disk.');
+        $fromSize = pf_image_size($path) ?? [(int)($row['width'] ?? 0), (int)($row['height'] ?? 0)];
         $tool = Exif::toolPath() ?? Exporter::autoDetect();
         if ($tool === null || !is_file($tool)) throw new RuntimeException('ExifTool is needed to keep the photo\'s date, place and description.');
 
@@ -721,6 +724,8 @@ final class Deblur {
         [$sw, $sh] = pf_image_size($dest) ?? [$w, $h];
         Db::get()->prepare('UPDATE images SET width = :w, height = :h' . ($mode === 'replace' ? ', analyzed_at = NULL' : '') . ' WHERE id = :id')
             ->execute([':w' => $sw, ':h' => $sh, ':id' => $newId]);
+        // What made these pixels: the photo's (or the copy's) record of its fixes.
+        Fixes::add($newId, Fixes::forKind($kind, $job, $fromSize, [$sw, $sh], $how));
         Thumb::ensureThumb($newId, $dest);
         $removed = '';
         if ($mode === 'replace') {
@@ -936,7 +941,8 @@ final class Deblur {
         }
         if (in_array('color', $steps, true)) {
             if (!$tick('correcting colour')) throw new DeblurCancelled();
-            if (self::autoColour($orig, "$work/$id-c.jpg")) $out['color'] = ["$work/$id-c.jpg", 'colour corrected'];
+            $cp = self::autoColour($orig, "$work/$id-c.jpg");
+            if ($cp) $out['color'] = ["$work/$id-c.jpg", 'colour corrected', $cp];
             else $notes[] = 'colour already fine';
         }
         if (in_array('enlarge', $steps, true)) {
@@ -958,13 +964,17 @@ final class Deblur {
             $blur = $engine === 'cloud' ? 'cloud' : ($engine === 'chain' ? 'chain' : 'local');   // the blur fix the chosen way gave
             $cur = $out[$blur][0] ?? '';
             $parts = $cur !== '' ? [$out[$blur][1]] : [];
+            $fixSet = null;   // the all-fixes version's colour settings
             if (isset($out['color'])) {
                 if ($cur === '') {
                     $cur = $out['color'][0];
                     $parts[] = 'colour corrected';
+                    $fixSet = $out['color'][2];
                 } else {
+                    // (Its own file: "-dc" is the cloud AI's blur removal, a version of its own.)
                     if (!$tick('all fixes: correcting colour')) throw new DeblurCancelled();
-                    if (self::autoColour($cur, "$work/$id-dc.jpg")) { $cur = "$work/$id-dc.jpg"; $parts[] = 'colour corrected'; }
+                    $cp = self::autoColour($cur, "$work/$id-fc.jpg");
+                    if ($cp) { $cur = "$work/$id-fc.jpg"; $parts[] = 'colour corrected'; $fixSet = $cp; }
                 }
             }
             if ($engine === 'cloud' && isset($out['up_cloud']) && $cur !== '') {
@@ -976,7 +986,7 @@ final class Deblur {
                 $cur = "$work/$id-f.jpg";
                 $parts[] = $out['up_local'][1];
             }
-            if (count($parts) > 1) $out['fixed'] = [$cur, implode(', ', $parts)];
+            if (count($parts) > 1) $out['fixed'] = [$cur, implode(', ', $parts), $fixSet];
         }
 
         // Best size: a 4x enlargement also gets its 2x size (made from the 4x), to choose between.
@@ -984,7 +994,7 @@ final class Deblur {
             foreach (['up_local' => 'up_local_2x', 'fixed' => 'fixed_2x'] as $k4 => $k2) {
                 if (!isset($out[$k4]) || !str_ends_with($out[$k4][1], '4×')) continue;
                 self::halfSize($out[$k4][0], "$work/$id-$k2.jpg");
-                $out[$k2] = ["$work/$id-$k2.jpg", substr($out[$k4][1], 0, -strlen('4×')) . '2×'];
+                $out[$k2] = ["$work/$id-$k2.jpg", substr($out[$k4][1], 0, -strlen('4×')) . '2×', $out[$k4][2] ?? null];
             }
         }
         $out = array_filter(array_merge(array_fill_keys(self::BATCH_KINDS, null), $out));
@@ -993,7 +1003,8 @@ final class Deblur {
         if (!$tick('saving')) throw new DeblurCancelled();
         if (!is_dir(self::jobsDir())) @mkdir(self::jobsDir(), 0777, true);
         $versions = [];
-        foreach ($out as $kind => [$file, $label]) {
+        foreach ($out as $kind => $o) {
+            [$file, $label] = $o;
             $jpg = self::jobFile($id, $kind, 'jpg');
             if (!copy($file, $jpg)) throw new RuntimeException('Could not keep the result.');
             [$w, $h] = getimagesize($jpg) ?: [0, 0];
@@ -1002,7 +1013,7 @@ final class Deblur {
             self::writeJson(self::jobFile($id, $kind, 'json'), [
                 'state' => 'done', 'started' => $t0, 'seconds' => time() - $t0, 'width' => (int)$w, 'height' => (int)$h, 'updated' => time(),
                 'batch' => $batchId, 'batch_steps' => $steps, 'batch_engine' => $engine, 'label' => 'Batch: ' . $title,
-            ]);
+            ] + (!empty($o[2]) ? ['settings' => $o[2]] : []));
             try {
                 $res = self::save($row, $kind, 'copy');
             } finally {
@@ -1186,7 +1197,7 @@ final class Deblur {
             try {
                 $row = Db::getById($id);
                 if (!$row) throw new RuntimeException('The photo is no longer in the index.');
-                $res = self::save($row, (string)$ai['kind'], 'replace');
+                $res = self::save($row, (string)$ai['kind'], 'replace', ['pick' => 'auto']);
                 $rec['items'][$id] = ['kind' => (string)$ai['kind'], 'name' => $res['name'], 'at' => time(), 'auto' => true];
                 $label = '';
                 foreach ($it['versions'] ?? [] as $v) if ($v['kind'] === $ai['kind']) $label = strtolower((string)$v['label']);
@@ -1275,6 +1286,8 @@ final class Deblur {
         if (!$b) throw new RuntimeException('There is no batch to review.');
         $roots = pf_load_settings()['photo_dirs'] ?? [];
         $rep = self::batchReplaced((string)$b['id']);
+        $aiKind = [];
+        foreach ($b['items'] ?? [] as $it) $aiKind[(string)$it['id']] = (string)($it['ai']['kind'] ?? '');
         $results = [];
         foreach (array_slice($choices, 0, 50) as $c) {
             $id = (string)preg_replace('/[^a-f0-9]/', '', (string)($c['id'] ?? ''));
@@ -1284,7 +1297,7 @@ final class Deblur {
                 $row = $id !== '' ? Db::getById($id) : null;
                 if (!$row) throw new RuntimeException('The photo is no longer in the index.');
                 if (!pf_path_inside_roots((string)$row['path'], $roots)) throw new RuntimeException('The photo is outside the photo folders.');
-                $res = self::save($row, $kind, 'replace');
+                $res = self::save($row, $kind, 'replace', ($aiKind[$id] ?? '') === $kind ? ['pick' => 'ai'] : []);
                 $rep[$id] = ['kind' => $kind, 'name' => $res['name'], 'at' => time()];
                 $results[] = ['id' => $id, 'ok' => true, 'image' => $res['image'], 'removed_copy' => $res['removed_copy'], 'kept' => $res['kept']];
             } catch (Throwable $e) {
@@ -1326,17 +1339,17 @@ final class Deblur {
     /** Enhance's Auto settings (colour, brightness, contrast, gentle sharpening), as its Auto
      *  button gives them, applied to $in; false when Auto finds nothing to change. Pixels stay in
      *  the stored orientation (the final copy takes the original's metadata and Orientation). */
-    private static function autoColour(string $in, string $out): bool {
+    private static function autoColour(string $in, string $out): ?array {
         [$im] = Enhance::load($in);
         $sample = Enhance::fit(Enhance::fit($im, Enhance::PREVIEW_MAX), 400);
         $p = Enhance::sanitize(Enhance::auto($sample));
         $sample = null;
-        if (Enhance::isNeutral($p)) return false;
+        if (Enhance::isNeutral($p)) return null;
         [$blur, $bx, $by] = $p['sharpen'] > 0 ? Enhance::blurFor($im) : [null, 0, 0];
         Enhance::apply($im, $p, $blur, $bx, $by);
         $blur = null;
         if (!imagejpeg($im, $out, 95)) throw new RuntimeException('Could not write the colour-corrected picture.');
-        return true;
+        return $p;
     }
 
     // ---- Queue: everything Fix blur / Enlarge is doing, for the Queue page ----

@@ -6,6 +6,7 @@ require_once __DIR__ . '/Db.php';
 require_once __DIR__ . '/Exif.php';
 require_once __DIR__ . '/Exporter.php';
 require_once __DIR__ . '/Thumb.php';   // the kept original's thumbnail
+require_once __DIR__ . '/Fixes.php';   // the record of what fixed a photo
 
 /**
  * Photo enhancement: white balance, levels, brightness, contrast, saturation and mild
@@ -592,6 +593,7 @@ final class Enhance {
         if (!is_file($path)) throw new RuntimeException('The photo is no longer on disk.');
         $p = self::sanitize($params);
         if (self::isNeutral($p)) throw new RuntimeException('Nothing to save: no changes are set.');
+        $size = pf_image_size($path) ?? [(int)($row['width'] ?? 0), (int)($row['height'] ?? 0)];
         if ($mode === 'replace' && !self::canReplace($path)) {
             throw new RuntimeException('Replacing works for JPEG photos only. Save as a copy instead.');
         }
@@ -698,6 +700,7 @@ final class Enhance {
             }
             $id = self::indexCopy($row, $dest);
         }
+        Fixes::add($id, Fixes::forEnhance($p, $size, $size));
         $lap('write_index');
         self::writeGridThumb($id, $im, $orient);
         $im = null;
@@ -735,10 +738,10 @@ final class Enhance {
             $pdo->prepare(
                 "UPDATE images SET (width, height, taken_at, description, tags, text_in_image, faces, indexed_at,
                         status, error, description_manual, lat, lon, gps_alt, described_by, redescribe,
-                        exported_at, export_error) =
+                        fixes, exported_at, export_error) =
                    (SELECT width, height, taken_at, description, tags, text_in_image, faces, :now,
                         CASE WHEN status = 'ok' THEN 'ok' ELSE 'pending' END, NULL, description_manual,
-                        lat, lon, gps_alt, described_by, 0,
+                        lat, lon, gps_alt, described_by, 0, fixes,
                         CASE WHEN status = 'ok' AND exported_at IS NOT NULL AND exported_at >= indexed_at THEN :now2 ELSE NULL END,
                         NULL
                     FROM images WHERE id = :orig)

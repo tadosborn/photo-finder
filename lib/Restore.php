@@ -63,13 +63,17 @@ final class Restore {
             throw new RuntimeException('Could not put the original back. Nothing was changed.');
         }
         $id = (string)$row['id'];
-        // The version that had replaced it: indexed like any saved version (out of the gallery).
+        // The version that had replaced it: indexed like any saved version (out of the gallery),
+        // with the photo's fixes (Enhance::indexCopy copies them).
         $verId = Enhance::indexCopy($row, $ver);
         Db::setGalleryHidden($verId);
         [$vw, $vh] = pf_image_size($ver) ?? [0, 0];
         Db::get()->prepare('UPDATE images SET width = :w, height = :h WHERE id = :id')->execute([':w' => $vw, ':h' => $vh, ':id' => $verId]);
         Thumb::ensureThumb($verId, $ver);
-        // The kept original's own row: its file is the photo again.
+        // The kept original's own row: its file is the photo again, with the fixes its pixels have
+        // (none, unless it was itself made by a fix).
+        $keptRow = Db::getById(pf_path_id($orig));
+        Fixes::set($id, Fixes::decode($keptRow['fixes'] ?? null));
         Db::deleteImage(pf_path_id($orig));
         @unlink(PF_THUMBS . '/' . pf_path_id($orig) . '.jpg');
         // The photo: its own size, thumbnail, measurements and faces from the restored file.

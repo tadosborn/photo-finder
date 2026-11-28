@@ -65,6 +65,11 @@ $apiKeySet = $settings['api_key'] !== '';
   .card .meta { padding: 10px 12px; font-size: 12px; color: var(--mute); }
   .card .desc { color: var(--text); font-size: 13px; line-height: 1.4; max-height: 3.6em; overflow: hidden; }
   .card .path { font-size: 11px; color: var(--mute); margin-top: 6px; word-break: break-all; opacity: 0.7; }
+  /* A photo a fix replaced (lib/Fixes.php): a mark on its picture, and what was done under it. */
+  .card .imgwrap { position: relative; }
+  .card .fix-mark { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,0.85); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; pointer-events: none; }
+  .card .fixes { color: var(--accent); font-size: 12px; line-height: 1.35; margin-top: 6px; max-height: 2.7em; overflow: hidden; }
+  .lb-details .lb-fix { color: var(--text); }
   .card mark { background: rgba(91, 141, 239, 0.35); color: #fff; padding: 0 2px; border-radius: 3px; }
   .empty { text-align:center; color: var(--mute); padding: 60px 20px; }
   /* View bar (order + grouping) and the group headings inside the grid */
@@ -671,6 +676,11 @@ $apiKeySet = $settings['api_key'] !== '';
       <option value="7">Updated in the last 7 days</option>
       <option value="30">Updated in the last 30 days</option>
       <option value="fixed">Fixed photos, with their originals</option>
+      <option value="fixed:blur">Fixed: blur removed</option>
+      <option value="fixed:colour">Fixed: colour or light adjusted</option>
+      <option value="fixed:enlarge">Fixed: enlarged</option>
+      <option value="fixed:cloud">Fixed: redrawn by cloud AI</option>
+      <option value="fixed:smaller">Fixed: now smaller than the original</option>
     </select>
     <span class="viewbar-gap"></span>
     <label for="sortSel">Order</label>
@@ -1490,6 +1500,8 @@ function renderResults(rows) {
     const within = view.days === 1 ? 'the last day' : 'the last ' + view.days + ' days';
     empty.textContent = view.only === 'fixed'
       ? 'No photo here has been replaced by a fix (or every original was put back). Choose "All photos" under Show to see every photo.'
+      : view.only
+      ? 'No fixed photo here had this kind of fix. (For photos fixed before Photo Finder 1.0.20, which fixes were used was not always recorded.) Choose "All photos" under Show to see every photo.'
       : view.days
       ? ($('#q').value ? 'No matches were updated in ' + within + '.' : 'No photos were updated in ' + within + '.') + ' Choose "All photos" under Show to see every photo.'
       : $('#q').value
@@ -1549,6 +1561,20 @@ function renderResults(rows) {
     } else {
       card.querySelector('.imgwrap').addEventListener('click', () => openLightbox(idx));
     }
+    const fx = fixList(row);
+    if (fx.length) {
+      const line = document.createElement('div');
+      line.className = 'fixes';
+      line.textContent = '✦ ' + fixesLine(fx);
+      line.title = fx.map(fixFull).join('\n');
+      card.querySelector('.meta').insertBefore(line, card.querySelector('.path'));
+      if (!row.original_id) {
+        const m = document.createElement('span');
+        m.className = 'fix-mark';
+        m.textContent = '✦ Fixed';
+        card.querySelector('.imgwrap').appendChild(m);
+      }
+    }
     card.querySelector('.sel').addEventListener('change', e => {
       e.stopPropagation();
       toggleSelect(row.id, e.target.checked);
@@ -1564,6 +1590,31 @@ function renderResults(rows) {
   grid.appendChild(frag);
   syncGroupChecks();
   updateSelBar();
+}
+
+// ---- What fixed a photo (lib/Fixes.php): row.fixes, oldest first ----
+function fixList(r) {
+  let f = r ? r.fixes : null;
+  if (typeof f === 'string') { try { f = JSON.parse(f); } catch (e) { f = null; } }
+  return Array.isArray(f) ? f.filter(x => x && x.what) : [];
+}
+const fixShort = f => f.what + (f.where ? ' ' + f.where : '');
+const fixWords = f => fixShort(f) + (f.detail ? ' (' + f.detail + ')' : '');   // with its settings
+const fixesLine = list => list.map(fixShort).join('; then ');
+const fixDims = s => s[0].toLocaleString() + ' × ' + s[1].toLocaleString();
+// One fix in full: what, how it was chosen, when, the size before and after.
+function fixFull(f) {
+  const how = [];
+  if (f.via) how.push(f.via === 'Batch' ? 'in a batch' : 'with ' + f.via);
+  if (f.pick === 'auto') how.push('the AI’s pick, used automatically');
+  else if (f.pick === 'ai') how.push('the AI’s pick');
+  const parts = [fixWords(f) + (how.length ? ' (' + how.join(', ') + ')' : '')];
+  if (f.at) parts.push(new Date(f.at * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+  if (Array.isArray(f.from) && Array.isArray(f.to) && (f.from[0] !== f.to[0] || f.from[1] !== f.to[1])) {
+    parts.push(fixDims(f.from) + ' → ' + fixDims(f.to) + ' px' + (f.to[0] * f.to[1] < f.from[0] * f.from[1] ? ', smaller than the original' : ''));
+  }
+  if (f.note) parts.push(f.note);
+  return parts.join(' · ');
 }
 
 function escapeHtml(s) {
@@ -1913,9 +1964,17 @@ async function lbLoadDetails(r) {
   if (d.alt != null && r.lat != null) $('#lbWhere').append(` · ⛰ ${Math.round(d.alt).toLocaleString()} m altitude`);
   // Replaced by a fix: the original is kept beside it, and can be put back.
   r._kept = d.kept_original || null;
+  const fx = fixList(d);
+  r.fixes = fx;
+  fx.forEach(f => {
+    const line = document.createElement('div');
+    line.className = 'lb-fix';
+    line.textContent = '✦ Fixed: ' + fixFull(f);
+    el.appendChild(line);
+  });
   if (d.kept_original) {
     const line = document.createElement('div');
-    line.append('↩ Replaced by a fix; the original is kept as “' + d.kept_original + '”.');
+    line.append(fx.length ? '↩ The original is kept as “' + d.kept_original + '”.' : '↩ Replaced by a fix; the original is kept as “' + d.kept_original + '”.');
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'lb-restore-btn';
@@ -2405,7 +2464,7 @@ async function doSearch(append = false) {
     if (!append) window.scrollTo(0, 0);
     $('#moreWrap').style.display = view.more ? '' : 'none';
     $('#viewCount').textContent = lastResults.length ? lastResults.length + (view.more ? '+' : '') + (q ? (lastResults.length === 1 && !view.more ? ' match' : ' matches') : (lastResults.length === 1 && !view.more ? ' photo' : ' photos'))
-      + (view.days ? ' updated in the last ' + (view.days === 1 ? 'day' : view.days + ' days') : '') + (view.only === 'fixed' ? (lastResults.length === 1 && !view.more ? ' fixed, with its original' : ' fixed, with their originals') : '') : '';
+      + (view.days ? ' updated in the last ' + (view.days === 1 ? 'day' : view.days + ' days') : '') + (view.only ? (lastResults.length === 1 && !view.more ? ' fixed, with its original' : ' fixed, with their originals') : '') : '';
   } catch (e) {
     toast(e.message, 'err');
   } finally {
@@ -2422,7 +2481,7 @@ $('#sortSel').addEventListener('change', () => { view.sort = $('#sortSel').value
 // Show: recently updated photos. Turning it on orders them by the change, newest first (unless the
 // order was chosen by hand meanwhile, turning it off goes back to the order before).
 $('#recentSel').addEventListener('change', () => {
-  view.only = $('#recentSel').value === 'fixed' ? 'fixed' : '';
+  view.only = $('#recentSel').value.startsWith('fixed') ? $('#recentSel').value : '';
   view.days = +$('#recentSel').value || 0;
   if (view.days && view.sort !== 'updated') { view.autoSort = view.sort; view.sort = 'updated'; }
   else if (!view.days && view.autoSort) { view.sort = view.autoSort; view.autoSort = null; }
@@ -4486,7 +4545,9 @@ function dbRenderPanes(s) {
     if (kimg.dataset.src !== src) { dbCaption(kimg, 'Original (kept)'); kimg.src = src; kimg.dataset.src = src; }
     kp.hidden = false;
     kp.style.order = '-1';
-    const oi = $('#dbPaneOrig img'), cap = $('#dbPaneOrig .db-cap'), lab = 'Now (replaced by a fix)';
+    const fx = fixList(s);
+    const oi = $('#dbPaneOrig img'), cap = $('#dbPaneOrig .db-cap'), lab = fx.length ? 'Now: ' + fixesLine(fx) : 'Now (replaced by a fix)';
+    cap.title = fx.map(fixFull).join('\n');
     if (!cap.textContent.startsWith(lab)) {
       dbCaption(oi, lab);
       if (oi.complete && oi.naturalWidth) cap.textContent = lab + ' · ' + oi.naturalWidth + '×' + oi.naturalHeight;

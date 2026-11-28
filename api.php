@@ -16,6 +16,13 @@ ini_set('memory_limit', '512M');
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
+/** Show's filter for search and search_ids: '' (every photo), 'fixed' (photos a fix replaced), or
+ *  'fixed:<step>' (those whose fixes include that kind of change, Fixes::STEPS). */
+function pf_only_filter(string $only): string {
+    if ($only === 'fixed') return 'fixed';
+    return in_array($only, ['fixed:blur', 'fixed:colour', 'fixed:enlarge', 'fixed:cloud', 'fixed:smaller'], true) ? $only : '';
+}
+
 /** Provider settings from a Settings form post. Blank key fields keep the saved key. */
 function pf_provider_fields(array $in, array $saved): array {
     $out = [];
@@ -347,19 +354,22 @@ try {
             $sort = in_array($_GET['sort'] ?? '', ['new', 'old', 'folder', 'relevance', 'updated'], true) ? $_GET['sort'] : 'new';
             // Recently updated: only the last N days (1, 7 or 30); 0 = every photo.
             $days = max(0, min(366, (int)($_GET['days'] ?? 0)));
-            $only = ($_GET['only'] ?? '') === 'fixed' ? 'fixed' : '';
+            $only = pf_only_filter((string)($_GET['only'] ?? ''));
             $rows = Db::search($q, $limit + 1, $offset, $sort, $days > 0 ? time() - $days * 86400 : 0, $only);   // one extra row says whether there is more
             $more = count($rows) > $limit;
             if ($more) array_pop($rows);
-            if ($only === 'fixed') {
-                // Each with its kept original, to show the two side by side.
-                require_once __DIR__ . '/lib/Restore.php';
-                foreach ($rows as &$row) {
+            require_once __DIR__ . '/lib/Fixes.php';
+            if ($only !== '') require_once __DIR__ . '/lib/Restore.php';
+            foreach ($rows as &$row) {
+                // What fixed it (the gallery's mark), and with Show: Fixed photos, its kept original
+                // to show the two side by side.
+                $row['fixes'] = Fixes::decode($row['fixes'] ?? null);
+                if ($only !== '') {
                     $k = Restore::keptOriginal((string)$row['path']);
                     $row['original_id'] = $k !== null ? pf_path_id($k) : null;
                 }
-                unset($row);
             }
+            unset($row);
             pf_json(['query' => $q, 'count' => count($rows), 'offset' => $offset, 'more' => $more, 'results' => $rows]);
         }
         case 'search_ids': {
@@ -367,7 +377,7 @@ try {
             $q = (string)($_GET['q'] ?? '');
             $sort = in_array($_GET['sort'] ?? '', ['new', 'old', 'folder', 'relevance', 'updated'], true) ? $_GET['sort'] : 'new';
             $days = max(0, min(366, (int)($_GET['days'] ?? 0)));
-            $rows = Db::search($q, 100000, 0, $sort, $days > 0 ? time() - $days * 86400 : 0, ($_GET['only'] ?? '') === 'fixed' ? 'fixed' : '');
+            $rows = Db::search($q, 100000, 0, $sort, $days > 0 ? time() - $days * 86400 : 0, pf_only_filter((string)($_GET['only'] ?? '')));
             pf_json(['ids' => array_column($rows, 'id')]);
         }
         case 'reset_errors': {
@@ -513,7 +523,7 @@ try {
             require_once __DIR__ . '/lib/Restore.php';
             $kept = Restore::keptOriginal((string)$row['path']);
             pf_json(Exif::details((string)$row['path']) + ['alt' => isset($row['gps_alt']) && $row['gps_alt'] !== null ? (float)$row['gps_alt'] : null,
-                'kept_original' => $kept !== null ? basename($kept) : null]);
+                'kept_original' => $kept !== null ? basename($kept) : null, 'fixes' => Fixes::decode($row['fixes'] ?? null)]);
         }
         // ---- Restore the original (lib/Restore.php): undo "Replace the original" ----
         case 'restore_original': {
@@ -855,7 +865,7 @@ try {
                     require_once __DIR__ . '/lib/Restore.php';
                     $kept = Restore::keptOriginal((string)$row['path']);
                     pf_json(Deblur::status($id) + ['kept_original' => $kept !== null ? basename($kept) : null,
-                        'kept_original_id' => $kept !== null ? pf_path_id($kept) : null]);
+                        'kept_original_id' => $kept !== null ? pf_path_id($kept) : null, 'fixes' => Fixes::decode($row['fixes'] ?? null)]);
                 case 'deblur_image': {
                     // The job's own picture, or the copy it saved (next to the photo, so inside the folders too).
                     $f = (Deblur::jobStatus($id, $kind)['state'] ?? '') === 'done' ? Deblur::resultFile($id, $kind) : '';
