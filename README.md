@@ -68,6 +68,11 @@ you can search instantly.
   shows a box around each face to name it. Merging two names for one person ("Tad" into "Tad
   Osborn"), or renaming someone, keeps the old name as theirs: searching it still finds them, and
   photos whose own metadata says it are theirs.
+- **Slideshow.** The **Slideshow** button above the gallery plays the photos shown (or the ones you
+  ticked), in the order shown or shuffled; in the photo view, the Slideshow button (or P) starts from
+  that photo. Choose how long each photo stays (2 s to 1 min), the transition (fade, slide, slow
+  zoom or none), captions (description, place and date) and whether videos play; full screen with
+  F. The choices are remembered.
 - **Details on / off.** The switch above the gallery shows each photo's description and file
   path under it, or the photos only; the photo view's **Info** button (or the I key) does the
   same for the description and details over a photo. Both are remembered.

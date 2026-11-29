@@ -97,6 +97,33 @@ $apiKeySet = $settings['api_key'] !== '';
   .media-switch button + button { border-left: 1px solid var(--line); }
   .media-switch button[aria-pressed="true"] { background: var(--primary-bg); color: #fff; font-weight: 600; }
   .media-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* Slideshow: two picture layers, the next one coming in over the last (the transition). */
+  dialog.slideshow { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; margin: 0; padding: 0; border: 0; background: #000; color: #fff; overflow: hidden; }
+  dialog.slideshow::backdrop { background: #000; }
+  dialog.slideshow.idle, dialog.slideshow.idle * { cursor: none; }
+  .ss-stage { position: absolute; inset: 0; overflow: hidden; }
+  .ss-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; }
+  .ss-layer img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; }
+  .ss-layer.on { opacity: 1; z-index: 1; }
+  .ss-layer.prep { transition: none !important; }
+  dialog.slideshow.t-fade .ss-layer, dialog.slideshow.t-zoom .ss-layer { transition: opacity 1s ease; }
+  dialog.slideshow.t-slide .ss-layer { transition: transform 0.8s ease; transform: translateX(100%); opacity: 1; }
+  dialog.slideshow.t-slide .ss-layer.on { transform: translateX(0); }
+  dialog.slideshow.t-slide .ss-layer.out { transform: translateX(-100%); }
+  dialog.slideshow.t-zoom .ss-layer.on img { animation: ss-zoom var(--ss-zoom, 6s) linear forwards; }
+  @keyframes ss-zoom { from { transform: scale(1); } to { transform: scale(1.12); } }
+  #ssVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 2; background: #000; }
+  .ss-caption { position: absolute; left: 0; right: 0; bottom: 16px; z-index: 3; transition: bottom 0.4s; text-align: center; padding: 10px 24px; font-size: 16px; line-height: 1.4; text-shadow: 0 1px 3px #000; background: linear-gradient(transparent, rgba(0,0,0,0.75) 40%); }
+  .ss-caption:empty { display: none; }
+  .ss-caption .ss-where { display: block; font-size: 13px; color: #d6dae3; margin-top: 4px; }
+  .ss-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 4; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 24px);
+    background: rgba(18,20,26,0.92); border: 1px solid #2a3140; border-radius: 12px; padding: 8px 12px; font-size: 13px; transition: opacity 0.4s; }
+  dialog.slideshow.idle .ss-bar { opacity: 0; pointer-events: none; }
+  .ss-bar label { display: inline-flex; gap: 6px; align-items: center; margin: 0; color: #e6e8ee; font-size: 13px; }
+  .ss-bar select { width: auto; padding: 4px 6px; font-size: 13px; }
+  .ss-bar button { padding: 5px 12px; }
+  .ss-bar #ssPrev, .ss-bar #ssNext, .ss-bar #ssPlay { min-width: 40px; font-size: 16px; }
+  .ss-count { color: #c3c9d4; min-width: 5.5em; text-align: center; }
   /* A video in the grid: a round play button in the middle, its length in the corner. */
   .card .vid-play { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(0,0,0,0.6); border: 2px solid #fff; pointer-events: none; }
   .card .vid-play::after { content: ''; position: absolute; left: 20px; top: 15px; border-style: solid; border-width: 11px 0 11px 18px; border-color: transparent transparent transparent #fff; }
@@ -734,6 +761,7 @@ $apiKeySet = $settings['api_key'] !== '';
       <option value="folder">Folder</option>
       <option value="none">No grouping</option>
     </select>
+    <button type="button" id="slideBtn" class="viewbar-btn" title="Play the photos shown here (or the selected ones) as a slideshow">▶ Slideshow</button>
     <span class="viewbar-count" id="viewCount" aria-live="polite"></span>
     <span class="viewbar-sel" role="group" aria-label="Select">
       <span>Select</span>
@@ -1003,6 +1031,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <button class="lb-enh-btn" id="lbEnhBtn" type="button" title="Fix colour, brightness and contrast; sharpen slightly soft photos">✨ Enhance</button>
     <button class="lb-faces-btn" id="lbFacesBtn" type="button" aria-pressed="false" title="Show who is in this photo, and name the faces (F)">👤 Faces</button>
     <button class="lb-faces-btn" id="lbInfoBtn" type="button" aria-pressed="true" title="Show or hide the description and photo details (I)">ℹ Info</button>
+    <button class="lb-faces-btn" id="lbSlideBtn" type="button" title="Play a slideshow from this photo (P)">▶ Slideshow</button>
     <button class="lb-share-btn" id="lbShareBtn" type="button" title="Share this photo: email, nearby devices and other apps, copy or download (S)">Share</button>
     <button class="lb-del-btn" id="lbDelBtn" type="button" title="Move this photo, with its saved versions and kept original, to the Recycle Bin (Del)">🗑 Delete</button>
     <button class="lb-edit-btn" id="lbEditBtn" type="button" title="Edit metadata (E)">✎ Edit</button>
@@ -1015,7 +1044,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <div class="tags" id="lbWhere"></div>
     <div class="tags" id="lbPath"></div>
     <div class="lb-details" id="lbDetails"></div>
-    <div class="tags" id="lbKeys" style="margin-top:8px; opacity:0.8;">Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · E: edit · F: faces · S: share · Esc: close</div>
+    <div class="tags" id="lbKeys" style="margin-top:8px; opacity:0.8;">Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · P: slideshow · E: edit · F: faces · S: share · Esc: close</div>
   </div>
   <div class="lb-editor" id="lbEditor">
     <h3>Edit metadata <span class="manual-badge" id="lbManualBadge" style="display:none">manually edited — worker won't overwrite</span></h3>
@@ -1032,6 +1061,29 @@ $apiKeySet = $settings['api_key'] !== '';
       <button type="button" id="lbCancel">Cancel</button>
       <button type="button" class="primary" id="lbSave">Save</button>
     </div>
+  </div>
+</dialog>
+
+<!-- ---- Slideshow: the photos of the view (or the selected ones), one after another ---- -->
+<dialog id="slideDlg" class="slideshow" aria-label="Slideshow" tabindex="-1">
+  <div class="ss-stage">
+    <div class="ss-layer" id="ssA"><img alt=""></div>
+    <div class="ss-layer" id="ssB"><img alt=""></div>
+    <video id="ssVideo" playsinline hidden></video>
+  </div>
+  <div class="ss-caption" id="ssCaption" aria-live="polite"></div>
+  <div class="ss-bar" id="ssBar">
+    <button type="button" id="ssPrev" title="Previous (←)" aria-label="Previous">‹</button>
+    <button type="button" id="ssPlay" title="Pause (Space)" aria-label="Pause">❚❚</button>
+    <button type="button" id="ssNext" title="Next (→)" aria-label="Next">›</button>
+    <span class="ss-count" id="ssCount"></span>
+    <label>Every <select id="ssDelay" title="How long each photo stays"><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option><option value="8">8 s</option><option value="10">10 s</option><option value="15">15 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">1 min</option></select></label>
+    <label>Transition <select id="ssTrans"><option value="fade">Fade</option><option value="slide">Slide</option><option value="zoom">Slow zoom</option><option value="none">None</option></select></label>
+    <label>Order <select id="ssOrder"><option value="in">As shown</option><option value="shuffle">Shuffle</option></select></label>
+    <label class="ss-check" title="Show each photo's description, place and date (C)"><input type="checkbox" id="ssCaptions"> Captions</label>
+    <label class="ss-check" title="Play each video to its end in the slideshow; otherwise videos are left out"><input type="checkbox" id="ssVideos"> Videos</label>
+    <button type="button" id="ssFull" title="Full screen (F)">⛶ Full screen</button>
+    <button type="button" id="ssClose" title="Close (Esc)" aria-label="Close the slideshow">×</button>
   </div>
 </dialog>
 
@@ -2048,8 +2100,8 @@ function openLightbox(idx) {
   // Fix blur, Enhance, Rotate and Faces are for photos.
   ['#lbRotL', '#lbRotR', '#lbFixBtn', '#lbEnhBtn', '#lbFacesBtn'].forEach(s => { $(s).hidden = video; });
   $('#lbKeys').textContent = video
-    ? 'Arrow keys: navigate · Space: play / pause · I: toggle info · E: edit · S: share · Esc: close'
-    : 'Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · E: edit · F: faces · S: share · Esc: close';
+    ? 'Arrow keys: navigate · Space: play / pause · I: toggle info · P: slideshow · E: edit · S: share · Esc: close'
+    : 'Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · P: slideshow · E: edit · F: faces · S: share · Esc: close';
   $('#lbShareBtn').title = video ? 'Share this video: email, nearby devices and other apps, or download (S)' : 'Share this photo: email, nearby devices and other apps, copy or download (S)';
   $('#lbDelBtn').title = video ? 'Move this video to the Recycle Bin (Del)' : 'Move this photo, with its saved versions and kept original, to the Recycle Bin (Del)';
   $('#lbDesc').textContent = r.description || '';
@@ -2290,6 +2342,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft') { e.preventDefault(); navLightbox(-1); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); navLightbox(1); }
   else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); lbSetInfo($('#lightbox').classList.contains('no-meta')); }
+  else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); $('#lbSlideBtn').click(); }
   else if (e.key === 'e' || e.key === 'E') { e.preventDefault(); openEditor(); }
   else if (e.key === ' ' && isVideoRow(lastResults[lbIndex])) {
     // Space plays and pauses a video (the browser does this only while its controls have focus).
@@ -2683,6 +2736,208 @@ function lbSetInfo(on) {
 }
 $('#lbInfoBtn').addEventListener('click', () => lbSetInfo($('#lightbox').classList.contains('no-meta')));
 lbSetInfo(localStorage.getItem('pf.lbInfo') !== '0');
+
+// ---- Slideshow: the photos of the view (its search, Show and Photos / Videos, in its order), or
+// the selected ones; from the gallery's button or from the photo view (from that photo). The
+// options (delay, transition, order, captions, videos) are kept. Two picture layers: the next
+// photo is loaded in full first, then comes in over the last one.
+const ss = { all: [], list: [], i: 0, timer: null, playing: true, cur: null, seq: 0, idle: null, info: new Map(), returnTo: null };
+const ssOpt = (k, d) => localStorage.getItem('pf.ss.' + k) ?? d;
+function ssSave() {
+  for (const [k, el] of [['delay', '#ssDelay'], ['trans', '#ssTrans'], ['order', '#ssOrder']]) localStorage.setItem('pf.ss.' + k, $(el).value);
+  localStorage.setItem('pf.ss.captions', $('#ssCaptions').checked ? '1' : '0');
+  localStorage.setItem('pf.ss.videos', $('#ssVideos').checked ? '1' : '0');
+}
+function ssOrderList(keepId) {
+  let l = ss.all.filter(x => $('#ssVideos').checked || x.media !== 'video');
+  if ($('#ssOrder').value === 'shuffle') {
+    for (let k = l.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [l[k], l[j]] = [l[j], l[k]]; }
+    const at = keepId ? l.findIndex(x => x.id === keepId) : -1;   // the photo shown now stays first
+    if (at > 0) l.unshift(...l.splice(at, 1));
+  }
+  ss.list = l;
+  const at = keepId ? l.findIndex(x => x.id === keepId) : -1;
+  ss.i = at >= 0 ? at : 0;
+}
+async function ssStart(startId = null) {
+  const q = $('#q').value.trim();
+  const sort = view.group === 'folder' ? 'folder' : view.sort;
+  let r;
+  try {
+    r = await api('search_ids', { qs: 'q=' + encodeURIComponent(q) + '&sort=' + sort + '&days=' + view.days + '&only=' + view.only + '&media=' + view.media });
+  } catch (e) { toast(e.message, 'err'); return; }
+  let all = r.ids.map((id, k) => ({ id, media: (r.media || [])[k] || 'photo' }));
+  // Photos picked with the tick boxes: only those (in the view's order).
+  if (!startId && selectedIds.size > 1) all = all.filter(x => selectedIds.has(x.id));
+  if (!all.length) { toast('No photos to show here.', 'err'); return; }
+  ss.all = all;
+  $('#ssDelay').value = ssOpt('delay', '5');
+  $('#ssTrans').value = ssOpt('trans', 'fade');
+  $('#ssOrder').value = ssOpt('order', 'in');
+  $('#ssCaptions').checked = ssOpt('captions', '0') === '1';
+  $('#ssVideos').checked = ssOpt('videos', '0') === '1';
+  // Started on a video with videos off: it is shown anyway (that is what was asked for).
+  if (startId && !$('#ssVideos').checked && all.find(x => x.id === startId)?.media === 'video') $('#ssVideos').checked = true;
+  ssOrderList(startId);
+  if (!ss.list.length) { toast('Only videos here: tick Videos in the slideshow to play them.', 'err'); return; }
+  ss.returnTo = startId;
+  ss.playing = true;
+  ss.cur = null;
+  ['#ssA', '#ssB'].forEach(s => { $(s).className = 'ss-layer'; $(s + ' img').removeAttribute('src'); });
+  ssTransClass();
+  if ($('#lightbox').open) $('#lightbox').close();
+  $('#slideDlg').showModal();
+  $('#slideDlg').focus();   // keys go to the slideshow, not the first button
+  ssWake();
+  ssShow(ss.i);
+}
+function ssTransClass() {
+  const d = $('#slideDlg');
+  d.classList.remove('t-fade', 't-slide', 't-zoom', 't-none');
+  d.classList.add('t-' + $('#ssTrans').value);
+  d.style.setProperty('--ss-zoom', (+$('#ssDelay').value + 1.5) + 's');
+}
+function ssCount() {
+  $('#ssCount').textContent = (ss.i + 1).toLocaleString() + ' / ' + ss.list.length.toLocaleString();
+  $('#ssPlay').textContent = ss.playing ? '❚❚' : '▶';
+  $('#ssPlay').title = ss.playing ? 'Pause (Space)' : 'Play (Space)';
+  $('#ssPlay').setAttribute('aria-label', ss.playing ? 'Pause' : 'Play');
+}
+async function ssInfo(id) {
+  if (!ss.info.has(id)) ss.info.set(id, api('image_info', { qs: 'id=' + encodeURIComponent(id) }).catch(() => null));
+  return ss.info.get(id);
+}
+async function ssCaption(id) {
+  const c = $('#ssCaption');
+  if (!$('#ssCaptions').checked) { c.textContent = ''; return; }
+  const r = await ssInfo(id);
+  if (!r || ss.list[ss.i]?.id !== id) return;
+  c.textContent = r.description || '';
+  const where = [...new Set([r.place_city, r.place_state, r.place_country].filter(Boolean))].join(', ');
+  const when = r.taken_at && r.taken_at.length >= 10 ? dateOf(r.taken_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+  if (where || when) {
+    const s = document.createElement('span');
+    s.className = 'ss-where';
+    s.textContent = [where, when].filter(Boolean).join(' · ');
+    c.appendChild(s);
+  }
+}
+function ssLoad(id) {
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(() => res(im.src));
+    im.onerror = () => res(null);
+    im.src = 'file.php?id=' + encodeURIComponent(id);
+  });
+}
+async function ssShow(i) {
+  clearTimeout(ss.timer);
+  if (!ss.list.length) return;
+  ss.i = (i + ss.list.length) % ss.list.length;
+  const item = ss.list[ss.i];
+  const seq = ++ss.seq;
+  ssCount();
+  const v = $('#ssVideo');
+  if (item.media === 'video') {
+    try {
+      const p = await api('video_play', { qs: 'id=' + encodeURIComponent(item.id) });
+      if (seq !== ss.seq) return;
+      v.hidden = false;
+      v.src = p.url;
+      v.onended = () => { if (seq === ss.seq && ss.playing) ssShow(ss.i + 1); };
+      v.onerror = () => { if (seq === ss.seq) ss.timer = setTimeout(() => ssShow(ss.i + 1), 800); };
+      if (ss.playing) v.play().catch(() => {});
+    } catch (e) {
+      if (seq === ss.seq) ss.timer = setTimeout(() => ssShow(ss.i + 1), 800);
+    }
+    ssCaption(item.id);
+    return;
+  }
+  const src = await ssLoad(item.id);
+  if (seq !== ss.seq) return;
+  if (!src) { ss.timer = setTimeout(() => ssShow(ss.i + 1), 300); return; }   // could not be loaded (moved, offline): skip it
+  v.pause(); v.removeAttribute('src'); v.hidden = true;
+  const out = ss.cur, inc = out === $('#ssA') ? $('#ssB') : $('#ssA');
+  inc.classList.add('prep');
+  inc.classList.remove('on', 'out');
+  inc.querySelector('img').src = src;
+  void inc.offsetWidth;           // the starting place, without a transition
+  inc.classList.remove('prep');
+  inc.classList.add('on');
+  if (out) { out.classList.remove('on'); out.classList.add('out'); }
+  ss.cur = inc;
+  ssCaption(item.id);
+  // The next photo loads meanwhile, so the change is on time.
+  const nxt = ss.list[(ss.i + 1) % ss.list.length];
+  if (nxt && nxt.media !== 'video') ssLoad(nxt.id);
+  if (ss.playing) ss.timer = setTimeout(() => ssShow(ss.i + 1), +$('#ssDelay').value * 1000);
+}
+function ssToggle() {
+  ss.playing = !ss.playing;
+  ssCount();
+  const v = $('#ssVideo');
+  if (!v.hidden) { ss.playing ? v.play().catch(() => {}) : v.pause(); return; }
+  clearTimeout(ss.timer);
+  if (ss.playing) ss.timer = setTimeout(() => ssShow(ss.i + 1), +$('#ssDelay').value * 1000);
+}
+function ssPlaceCaption() {
+  $('#ssCaption').style.bottom = $('#slideDlg').classList.contains('idle') ? '16px' : ($('#ssBar').offsetHeight + 24) + 'px';
+}
+window.addEventListener('resize', () => { if ($('#slideDlg').open) ssPlaceCaption(); });
+function ssWake() {
+  $('#slideDlg').classList.remove('idle');
+  ssPlaceCaption();
+  clearTimeout(ss.idle);
+  // The controls fade after 3 s without the mouse moving, unless it is over them or a menu is open.
+  ss.idle = setTimeout(() => {
+    const a = document.activeElement;
+    if ($('#ssBar').matches(':hover') || (a && a.tagName === 'SELECT' && $('#ssBar').contains(a))) return ssWake();
+    $('#slideDlg').classList.add('idle');
+    ssPlaceCaption();
+  }, 3000);
+}
+function ssFull() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else $('#slideDlg').requestFullscreen().catch(() => {});
+}
+$('#slideBtn').addEventListener('click', () => ssStart());
+$('#lbSlideBtn').addEventListener('click', () => { const r = lastResults[lbIndex]; ssStart(r ? r.id : null); });
+$('#ssPrev').addEventListener('click', () => ssShow(ss.i - 1));
+$('#ssNext').addEventListener('click', () => ssShow(ss.i + 1));
+$('#ssPlay').addEventListener('click', ssToggle);
+$('#ssFull').addEventListener('click', ssFull);
+$('#ssClose').addEventListener('click', () => $('#slideDlg').close());
+$('#ssDelay').addEventListener('change', () => { ssSave(); ssTransClass(); if (ss.playing && $('#ssVideo').hidden) { clearTimeout(ss.timer); ss.timer = setTimeout(() => ssShow(ss.i + 1), +$('#ssDelay').value * 1000); } });
+$('#ssTrans').addEventListener('change', () => { ssSave(); ssTransClass(); });
+$('#ssOrder').addEventListener('change', () => { ssSave(); ssOrderList(ss.list[ss.i]?.id); ssCount(); });
+$('#ssVideos').addEventListener('change', () => { ssSave(); const id = ss.list[ss.i]?.id; ssOrderList(id); if (!ss.list.length) { $('#ssVideos').checked = true; ssSave(); ssOrderList(id); } ssCount(); if (ss.list[ss.i]?.id !== id) ssShow(ss.i); });
+$('#ssCaptions').addEventListener('change', () => { ssSave(); const it = ss.list[ss.i]; if (it) ssCaption(it.id); });
+$('#slideDlg').addEventListener('mousemove', ssWake);
+// After a click on a control button, Space is pause again (not that button).
+$('#ssBar').addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { if ($('#slideDlg').open) $('#slideDlg').focus(); }, 0); });
+$('#slideDlg').addEventListener('click', e => { if (e.target.closest('.ss-stage')) ssToggle(); ssWake(); });
+$('#slideDlg').addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  ssWake();
+  if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); ssToggle(); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); ssShow(ss.i + 1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); ssShow(ss.i - 1); }
+  else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); ssFull(); }
+  else if (e.key === 'c' || e.key === 'C') { e.preventDefault(); $('#ssCaptions').click(); }
+  e.stopPropagation();
+});
+$('#slideDlg').addEventListener('close', () => {
+  clearTimeout(ss.timer); clearTimeout(ss.idle);
+  ss.seq++;
+  const v = $('#ssVideo'); v.pause(); v.removeAttribute('src'); v.hidden = true;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  // Started from the photo view: back to the photo the slideshow ended on, if it is in the gallery.
+  const last = ss.list[ss.i]?.id;
+  if (ss.returnTo && last) {
+    const at = lastResults.findIndex(r => r.id === last);
+    if (at >= 0) openLightbox(at);
+  }
+});
 $('#pill-videos').addEventListener('click', () => setMedia(view.media === 'video' ? '' : 'video'));
 $('#pill-videos').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMedia(view.media === 'video' ? '' : 'video'); } });
 $('#recentSel').addEventListener('change', () => {

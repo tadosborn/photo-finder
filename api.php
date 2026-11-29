@@ -406,7 +406,8 @@ try {
             $sort = in_array($_GET['sort'] ?? '', ['new', 'old', 'folder', 'relevance', 'updated'], true) ? $_GET['sort'] : 'new';
             $days = max(0, min(366, (int)($_GET['days'] ?? 0)));
             $rows = Db::search($q, 100000, 0, $sort, $days > 0 ? time() - $days * 86400 : 0, pf_only_filter((string)($_GET['only'] ?? '')), pf_media_filter((string)($_GET['media'] ?? '')));
-            pf_json(['ids' => array_column($rows, 'id')]);
+            // media: which are videos (the slideshow skips or plays them).
+            pf_json(['ids' => array_column($rows, 'id'), 'media' => array_column($rows, 'media')]);
         }
         case 'reset_errors': {
             $n = Db::resetErrors();
