@@ -46,8 +46,11 @@ $apiKeySet = $settings['api_key'] !== '';
   .card .imgwrap.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; align-items: stretch; cursor: pointer; }
   .card .imgwrap.pair figure { position: relative; margin: 0; min-width: 0; overflow: hidden; }
   .card .imgwrap.pair figcaption { position: absolute; left: 4px; bottom: 4px; background: rgba(0,0,0,0.85); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 4px; }
-  .b-engine { align-items: center; }
-  .b-engine select { width: auto; max-width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-size: 13px; }
+  fieldset.b-engine { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 10px 0 4px; }
+  fieldset.b-engine legend { padding: 0 6px; font-weight: 600; color: var(--text); font-size: 13px; }
+  fieldset.b-engine label { display: flex; gap: 8px; align-items: baseline; margin: 6px 0; font-size: 13px; color: var(--text); }
+  fieldset.b-engine label:has(input:disabled) { color: var(--mute); }
+  .b-where { color: #8fb3ff; font-weight: 600; }
   .card { position: relative; }
   .card.selected { border-color: var(--accent); outline: 2px solid var(--accent); }
   .card-tools { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between; align-items: flex-start; opacity: 0; transition: opacity 0.12s; pointer-events: none; z-index: 2; }
@@ -1362,15 +1365,16 @@ $apiKeySet = $settings['api_key'] !== '';
   <h2 id="bTitle">Fix selected photos</h2>
   <p id="bCount"></p>
   <label class="b-opt b-all"><input type="checkbox" id="bAll"> <span><strong>All fixes</strong> <span class="q-mute">(remove blur, then correct colour, then enlarge the small ones)</span></span></label>
-  <label class="b-opt"><input type="checkbox" id="bDeblur"> <span>Remove blur <span class="q-mute">(best on camera shake; one to several minutes per photo)</span></span></label>
-  <label class="b-opt"><input type="checkbox" id="bColor"> <span>Correct colour and brightness <span class="q-mute">(Enhance's Auto; seconds per photo)</span></span></label>
-  <label class="b-opt"><input type="checkbox" id="bEnlarge"> <span>Enlarge small photos <span class="q-mute">(up to 2,400 px; photos up to 1,200 px get both 4× and 2×; seconds per photo)</span></span></label>
-  <label class="b-opt b-engine"><span>Run</span>
-    <select id="bEngine">
-      <option value="local">On this PC (free, slower)</option>
-      <option value="chain">On this PC, then cloud AI (both kept to compare)</option>
-      <option value="cloud">Cloud AI only (faster, costs per photo)</option>
-    </select></label>
+  <label class="b-opt"><input type="checkbox" id="bDeblur"> <span>Remove blur <span class="b-where" id="bWhereDeblur"></span> <span class="q-mute">(best on camera shake; one to several minutes per photo on this PC)</span></span></label>
+  <label class="b-opt"><input type="checkbox" id="bColor"> <span>Correct colour and brightness <span class="b-where">· on this PC</span> <span class="q-mute">(Enhance's Auto; seconds per photo)</span></span></label>
+  <label class="b-opt"><input type="checkbox" id="bEnlarge"> <span>Enlarge small photos <span class="b-where" id="bWhereEnlarge"></span> <span class="q-mute">(on this PC up to 2,400 px; photos up to 1,200 px get both 4× and 2×; seconds per photo)</span></span></label>
+  <fieldset class="b-engine" id="bEngineSet">
+    <legend>Remove blur and enlarge with</legend>
+    <label><input type="radio" name="bEngine" value="local"> <span><strong>This PC</strong> <span class="q-mute">(free, slower; nothing leaves your PC)</span></span></label>
+    <label><input type="radio" name="bEngine" value="cloud"> <span><strong>Cloud AI only</strong> <span class="q-mute">(Google Gemini: faster; about $0.05 for each blur fix or enlargement)</span></span></label>
+    <label><input type="radio" name="bEngine" value="chain"> <span><strong>Both</strong> <span class="q-mute">(this PC first, then cloud AI on that result; both kept, to compare)</span></span></label>
+    <div class="q-mute">Colour correction always runs on this PC; cloud AI never does it.</div>
+  </fieldset>
   <p class="q-mute" id="bEngineNote"></p>
   <label class="b-opt b-all" style="border-bottom: none; border-top: 1px solid var(--line); padding: 8px 0 0;"><input type="checkbox" id="bAi"> <span><strong>Let AI pick the best version and size</strong> <span class="q-mute" id="bAiNote">(Claude compares every version, checking close-ups of faces for distortion; uses the Claude key that describes your photos)</span></span></label>
   <label class="b-opt" id="bAutoRow"><input type="checkbox" id="bAuto"> <span><strong>Use the AI's pick automatically</strong> <span class="q-mute">(as each photo finishes, the version the AI picks replaces its original; the original is kept beside it, so "Restore the original" can put it back. The review still shows every version.)</span></span></label>
@@ -5898,9 +5902,15 @@ function bSelected() {
 }
 // A rough time from each photo's size: on this PC a blur fix takes about 6 s per 448 px tile,
 // an enlargement about 0.25 s per 112 px tile, colour a few seconds.
+const bEngine = () => (document.querySelector('input[name="bEngine"]:checked') || {}).value || 'local';
+function bSetEngine(v) { document.querySelectorAll('input[name="bEngine"]').forEach(r => { r.checked = r.value === v; }); }
 function bEstimate() {
   const { ids, rows } = bSelected();
-  const engine = $('#bEngine').value, o = bs.opts || {};
+  const engine = bEngine(), o = bs.opts || {};
+  // Where each fix runs, the way chosen.
+  const where = { local: '· on this PC', cloud: '· by cloud AI', chain: '· on this PC, then cloud AI' }[engine];
+  $('#bWhereDeblur').textContent = where;
+  $('#bWhereEnlarge').textContent = engine === 'chain' ? '· on this PC and by cloud AI' : where;
   const local = engine !== 'cloud', cloud = engine !== 'local';
   const cloudSide = o.cloud_side || 2048;
   let s = 0, calls = 0, cost = 0, big = 0;
@@ -5946,13 +5956,13 @@ function bOpen(src) {
   $('#bEnlarge').checked = def.includes('enlarge');
   $('#bCount').textContent = `${ids.length.toLocaleString()} ${ids.length === 1 ? 'photo' : 'photos'} selected. Fixes to make, in this order:`;
   $('#bAi').checked = false;
-  $('#bEngine').value = ['local', 'chain', 'cloud'].includes(localStorage.getItem('pf.batchEngine')) ? localStorage.getItem('pf.batchEngine') : 'local';
+  bSetEngine(['local', 'chain', 'cloud'].includes(localStorage.getItem('pf.batchEngine')) ? localStorage.getItem('pf.batchEngine') : 'local');
   $('#bAi').disabled = true;
   api('batch_ai_available').then(r => {
     bs.opts = r;
     // Cloud AI needs the Google Gemini key (the one Fix blur's "Try cloud AI" uses).
-    ['chain', 'cloud'].forEach(v => { $('#bEngine').querySelector(`option[value="${v}"]`).disabled = !r.cloud; });
-    if (!r.cloud && $('#bEngine').value !== 'local') $('#bEngine').value = 'local';
+    ['chain', 'cloud'].forEach(v => { document.querySelector(`input[name="bEngine"][value="${v}"]`).disabled = !r.cloud; });
+    if (!r.cloud && bEngine() !== 'local') bSetEngine('local');
     $('#bAi').disabled = !r.available;
     $('#bAi').checked = !!r.available;
     $('#bAuto').checked = localStorage.getItem('pf.batchAuto') !== '0';
@@ -5968,7 +5978,7 @@ function bOpen(src) {
   $('#batchDlg').showModal();
 }
 ['#bDeblur', '#bColor', '#bEnlarge', '#bAi'].forEach(s => $(s).addEventListener('change', bEstimate));
-$('#bEngine').addEventListener('change', () => { localStorage.setItem('pf.batchEngine', $('#bEngine').value); bEstimate(); });
+document.querySelectorAll('input[name="bEngine"]').forEach(r => r.addEventListener('change', () => { localStorage.setItem('pf.batchEngine', bEngine()); bEstimate(); }));
 $('#bAuto').addEventListener('change', () => localStorage.setItem('pf.batchAuto', $('#bAuto').checked ? '1' : '0'));
 $('#bAi').addEventListener('change', () => { $('#bAuto').disabled = !$('#bAi').checked || $('#bAi').disabled; });
 $('#bAll').addEventListener('change', () => {
@@ -6559,7 +6569,7 @@ $('#bStart').addEventListener('click', async () => {
   $('#bStart').disabled = true;
   $('#bStatus').textContent = '';
   try {
-    await api('batch_start', { body: { ids: bSelected().ids, steps, ai: $('#bAi').checked && !$('#bAi').disabled, engine: $('#bEngine').value,
+    await api('batch_start', { body: { ids: bSelected().ids, steps, ai: $('#bAi').checked && !$('#bAi').disabled, engine: bEngine(),
       auto: $('#bAuto').checked && !$('#bAuto').disabled && $('#bAi').checked } });
     $('#batchDlg').close();
     qOpen();
