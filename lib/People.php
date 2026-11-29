@@ -54,7 +54,7 @@ final class People {
             'setup' => $setup && ($setup['which'] ?? '') === 'faces' ? $setup : null,
             'setup_busy' => $setup && empty($setup['done']) && empty($setup['error']) && ($setup['which'] ?? '') !== 'faces',
             'scan' => self::scanStatus(),
-            'photos' => $q("SELECT COUNT(*) FROM images WHERE status = 'ok' AND gallery_hidden = 0"),
+            'photos' => $q("SELECT COUNT(*) FROM images WHERE status = 'ok' AND gallery_hidden = 0 AND media = 'photo'"),
             'to_scan' => self::toScan(),
             'faces' => $q('SELECT COUNT(*) FROM face'),
             'named' => $q('SELECT COUNT(*) FROM face WHERE person_id IS NOT NULL'),
@@ -65,7 +65,7 @@ final class People {
     }
 
     private static function toScan(): int {
-        return (int)Db::get()->query("SELECT COUNT(*) FROM images WHERE status = 'ok' AND gallery_hidden = 0 AND faces_scanned_at IS NULL")->fetchColumn();
+        return (int)Db::get()->query("SELECT COUNT(*) FROM images WHERE status = 'ok' AND gallery_hidden = 0 AND media = 'photo' AND faces_scanned_at IS NULL")->fetchColumn();
     }
 
     public static function scanStatus(): ?array {
@@ -114,7 +114,7 @@ final class People {
         try {
             while (true) {
                 if (is_file(self::cancelFile())) { $s['state'] = 'cancelled'; break; }
-                $rows = Db::get()->query("SELECT id, path FROM images WHERE status = 'ok' AND gallery_hidden = 0 AND faces_scanned_at IS NULL
+                $rows = Db::get()->query("SELECT id, path FROM images WHERE status = 'ok' AND gallery_hidden = 0 AND media = 'photo' AND faces_scanned_at IS NULL
                                           ORDER BY rowid LIMIT " . self::CHUNK)->fetchAll(PDO::FETCH_ASSOC);
                 if (!$rows) { $s['state'] = 'done'; break; }
                 $todo = [];

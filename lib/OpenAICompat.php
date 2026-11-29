@@ -31,14 +31,14 @@ final class OpenAICompat implements PhotoDescriber {
         return in_array($host, ['localhost', '127.0.0.1', '::1'], true);
     }
 
-    public function analyzeImage(string $jpegBytes, array $people = []): array {
+    public function analyzeImage(string $jpegBytes, array $people = [], bool $video = false): array {
         $payload = [
             'model' => $this->model,
             'max_tokens' => 1000,
             'messages' => [
                 ['role' => 'system', 'content' => Describer::PROMPT],
                 ['role' => 'user', 'content' => [
-                    ['type' => 'text', 'text' => Describer::userText($people)],
+                    ['type' => 'text', 'text' => Describer::userText($people, $video)],
                     ['type' => 'image_url', 'image_url' => ['url' => 'data:image/jpeg;base64,' . base64_encode($jpegBytes)]],
                 ]],
             ],

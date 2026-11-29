@@ -8,6 +8,7 @@ require_once __DIR__ . '/Thumb.php';
 require_once __DIR__ . '/Faces.php';
 require_once __DIR__ . '/Exif.php';
 require_once __DIR__ . '/Cleanup.php';
+require_once __DIR__ . '/Video.php';
 
 final class Indexer {
     /** How often the worker looks for new photos in the photo folders (Settings > Folders). */
@@ -17,12 +18,24 @@ final class Indexer {
      *  has not changed (OneDrive or a phone may still be writing it). */
     private static array $watchSeen = [];
 
+    /** How many of the last watchFolders() additions were videos (for the worker's log line). */
+    public static int $lastWatchVideos = 0;
+
+    /** "3 new photos", "1 new photo and 2 new videos". */
+    public static function newItemsText(int $added, int $videos): string {
+        $p = $added - $videos;
+        $parts = [];
+        if ($p > 0) $parts[] = $p . ' new photo' . ($p === 1 ? '' : 's');
+        if ($videos > 0) $parts[] = $videos . ' new video' . ($videos === 1 ? '' : 's');
+        return implode(' and ', $parts);
+    }
+
     /** Look in the photo folders for photos the index does not have yet and queue them, so new
      *  pictures (the phone's camera roll syncing into OneDrive) are added without anyone clicking
      *  Scan folders. Cheap enough to run every minute: one directory walk and one read of the
      *  known ids; nothing is written for photos already indexed, and ExifTool runs only for the
      *  new ones. Returns the number of photos added. */
-    public static function watchFolders(array $dirs, array $excludedDirs = []): int {
+    public static function watchFolders(array $dirs, array $excludedDirs = [], bool $videos = true): int {
         $excludedSet = self::excludedSet($excludedDirs);
         $known = [];
         foreach (Db::get()->query('SELECT id FROM images UNION SELECT id FROM index_removed', PDO::FETCH_COLUMN, 0) as $id) $known[$id] = true;
@@ -38,7 +51,7 @@ final class Indexer {
             );
             foreach ($iter as $fileInfo) {
                 $path = $fileInfo->getPathname();
-                if (!pf_is_image_file($path) || self::isExcluded($path, $excludedSet)) continue;
+                if (!pf_is_media_file($path, $videos) || self::isExcluded($path, $excludedSet)) continue;
                 if (isset($known[pf_path_id(pf_norm_path($path))])) continue;
                 if (!$fileInfo->isFile()) continue;
                 $abs = pf_norm_path(realpath($path) ?: $path);
@@ -55,9 +68,11 @@ final class Indexer {
 
         $metaBuffer = [];
         $added = 0;
+        self::$lastWatchVideos = 0;
         foreach ($add as $abs => [$id, $size, $mtime]) {
             if (Db::upsertPending($id, $abs, $size, $mtime)) {
                 $added++;
+                if (Video::isVideo($abs)) self::$lastWatchVideos++;
                 $metaBuffer[$abs] = $id;
                 unset(self::$watchSeen[$id]);
             }
@@ -142,7 +157,7 @@ final class Indexer {
 
     private static function clearCurrent(): void { @unlink(self::currentFile()); }
 
-    public static function scan(array $dirs, array $excludedDirs = []): array {
+    public static function scan(array $dirs, array $excludedDirs = [], bool $videos = true): array {
         $found = 0;
         $newFiles = 0;
         $skippedDirs = [];
@@ -167,7 +182,7 @@ final class Indexer {
             foreach ($iter as $fileInfo) {
                 if (!$fileInfo->isFile()) continue;
                 $path = $fileInfo->getPathname();
-                if (!pf_is_image_file($path)) continue;
+                if (!pf_is_media_file($path, $videos)) continue;
                 // Skip if any segment of the path is in the exclude set
                 if (self::isExcluded($path, $excludedSet)) { $excludedHits++; continue; }
                 $found++;
@@ -299,7 +314,9 @@ final class Indexer {
         $maxDim = (int)$settings['max_image_dim'];
         $label = $client->label();
 
-        $items = Db::nextPending($limit);
+        // Videos wait while video support is off, or FFmpeg could not be downloaded in the last hour.
+        $videosOk = !empty($settings['videos']) && (Video::ready() || Video::setupDue());
+        $items = Db::nextPending($limit, $videosOk);
         $processed = 0;
         $errors = 0;
         $messages = [];
@@ -308,6 +325,20 @@ final class Indexer {
             $id = $item['id'];
             $path = $item['path'];
             $base = basename($path);
+            $isVideo = ($item['media'] ?? 'photo') === 'video' || Video::isVideo($path);
+            if ($isVideo && !Video::ready()) {
+                if (!$videosOk) continue;
+                // The first video: FFmpeg is downloaded once (Settings > Photo folders shows it).
+                pf_log('Setting up video support: downloading FFmpeg ' . Video::FFMPEG['version'] . ' (' . round(Video::FFMPEG['bytes'] / 1048576) . ' MB, once)...');
+                try {
+                    Video::setup();
+                    pf_log('  ✓ video support ready');
+                } catch (Throwable $se) {
+                    pf_log('  ✗ ' . $se->getMessage() . ' Videos wait; trying again in an hour.');
+                    $videosOk = false;
+                    continue;
+                }
+            }
             try {
                 if (!is_file($path)) {
                     Db::markError($id, 'File missing: ' . $path);
@@ -318,24 +349,40 @@ final class Indexer {
                 pf_log('→ analyzing ' . $base . ' with ' . $label);
                 self::markCurrent($id, $path);
                 $t0 = microtime(true);
-                $prepped = Thumb::prepareForApi($path, $maxDim);
+                // A video goes to the AI as one picture of four of its frames (Video::sheet).
+                $prepped = $isVideo ? Video::prepareForApi($id, $path, $maxDim) : Thumb::prepareForApi($path, $maxDim);
                 // Who the user named in it (People): the description uses their names.
-                $analysis = $client->analyzeImage($prepped['bytes'], Db::peopleForPrompt($id));
+                $analysis = $client->analyzeImage($prepped['bytes'], $isVideo ? [] : Db::peopleForPrompt($id), $isVideo);
                 if (trim((string)($analysis['description'] ?? '')) === '') {
                     throw new RuntimeException('The AI returned an empty description.');
                 }
                 // The photo's own size, not the (smaller) copy the AI was sent: Clean up's Small
                 // list, its best-copy choice and Enlarge go by it.
                 Db::markIndexed($id, $analysis, $prepped['full_width'], $prepped['full_height'], $label);
+                if ($isVideo) Db::setVideoInfo($id, $prepped['duration'], $prepped['codec']);
                 $e = Exif::extractBatch([$path])[$path] ?? null;
                 if ($e) Db::updateExif($id, $e['lat'], $e['lon'], $e['alt'], $e['taken_at']);
-                Thumb::ensureThumb($id, $path);
-                // Clean up: measure sharpness, exposure and the duplicate hashes from the new
-                // thumbnail (local, no AI). It must never fail the photo.
-                try {
-                    Cleanup::analyzeAndStore($id);
-                } catch (Throwable $ce) {
-                    pf_log('  (clean-up analysis skipped for ' . $base . ': ' . $ce->getMessage() . ')');
+                if ($isVideo) {
+                    // A browser cannot play this one as it is (.avi, HEVC...): make the playback copy
+                    // now, so the viewer plays it at once. Its failure never fails the video.
+                    if (Video::needsPlayCopy($path, $prepped['codec'])) {
+                        try {
+                            $tc = microtime(true);
+                            Video::makePlayCopy($id, $path);
+                            pf_log('  ▶ playback copy made (' . round(microtime(true) - $tc, 1) . 's)');
+                        } catch (Throwable $pe) {
+                            pf_log('  (playback copy not made for ' . $base . ': ' . $pe->getMessage() . ')');
+                        }
+                    }
+                } else {
+                    Thumb::ensureThumb($id, $path);
+                    // Clean up: measure sharpness, exposure and the duplicate hashes from the new
+                    // thumbnail (local, no AI). It must never fail the photo.
+                    try {
+                        Cleanup::analyzeAndStore($id);
+                    } catch (Throwable $ce) {
+                        pf_log('  (clean-up analysis skipped for ' . $base . ': ' . $ce->getMessage() . ')');
+                    }
                 }
                 $desc = (string)($analysis['description'] ?? '');
                 if (mb_strlen($desc) > 100) $desc = mb_substr($desc, 0, 100) . '…';

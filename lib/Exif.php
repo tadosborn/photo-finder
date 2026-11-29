@@ -32,9 +32,11 @@ final class Exif {
         // Chunk to stay well under the ~8KB Windows command-line cap on long paths.
         foreach (array_chunk($paths, 25) as $chunk) {
             $cmd = array_merge(
-                [$tool, '-json', '-n', '-q', '-q',
+                // QuickTimeUTC: a phone video's CreateDate is stored in UTC; read it as local time,
+                // like the photos taken around it.
+                [$tool, '-json', '-n', '-q', '-q', '-api', 'QuickTimeUTC',
                  '-GPSLatitude', '-GPSLongitude', '-GPSAltitude',
-                 '-DateTimeOriginal', '-CreateDate', '-SubSecDateTimeOriginal',
+                 '-DateTimeOriginal', '-CreateDate', '-SubSecDateTimeOriginal', '-CreationDate',
                  '-RegionName', '-RegionPersonDisplayName', '-PersonInImage'],
                 $chunk
             );
@@ -56,6 +58,8 @@ final class Exif {
 
                 $taken = (string)($row['SubSecDateTimeOriginal']
                                 ?? $row['DateTimeOriginal']
+                                ?? $row['CreationDate']     // iPhone video: local time with its offset
+                                ?? self::videoLocalTime((string)($row['CreateDate'] ?? ''), $key)
                                 ?? $row['CreateDate']
                                 ?? '');
                 // Normalize "2024:03:15 14:23:45" → "2024-03-15T14:23:45"
@@ -81,6 +85,28 @@ final class Exif {
             }
         }
         return $out;
+    }
+
+    /**
+     * A phone video's local recording time. Its CreateDate is a moment in UTC, which ExifTool
+     * (QuickTimeUTC) gives in this PC's time zone: right at home, hours off on a trip, where
+     * the photos taken with it carry the local time. Phones (Samsung: 20231228_104701.mp4) name
+     * the file by the local time; when that name is the same moment give or take a time zone
+     * (within 14 hours) but not the PC's local time, it is the local time of the trip. Null when
+     * the file name carries no time or does not match (the caller then uses CreateDate as given).
+     */
+    public static function videoLocalTime(string $createDate, string $path): ?string {
+        if (!preg_match('/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})([+-]\d{2}:\d{2}|Z)$/', $createDate, $c)) return null;
+        if (!preg_match('/(?<!\d)(20\d{2})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})(?!\d)/', basename($path), $f)) return null;
+        $utc = new DateTimeZone('UTC');
+        $moment = DateTimeImmutable::createFromFormat('Y-m-d H:i:sP', "{$c[1]}-{$c[2]}-{$c[3]} {$c[4]}:{$c[5]}:{$c[6]}" . ($c[7] === 'Z' ? '+00:00' : $c[7]));
+        $named = DateTimeImmutable::createFromFormat('Y-m-d H:i:s', "{$f[1]}-{$f[2]}-{$f[3]} {$f[4]}:{$f[5]}:{$f[6]}", $utc);
+        if (!$moment || !$named) return null;
+        $asPcLocal = DateTimeImmutable::createFromFormat('Y-m-d H:i:s', "{$c[1]}-{$c[2]}-{$c[3]} {$c[4]}:{$c[5]}:{$c[6]}", $utc);
+        $offBy = abs($named->getTimestamp() - $moment->getTimestamp());   // the name read as UTC vs the moment
+        if ($offBy > 14 * 3600) return null;                               // not this video's time
+        if (abs($named->getTimestamp() - $asPcLocal->getTimestamp()) < 120) return null;   // recorded in this PC's zone
+        return "{$f[1]}:{$f[2]}:{$f[3]} {$f[4]}:{$f[5]}:{$f[6]}";
     }
 
     /** Pull person/face names out of ExifTool's RegionName/RegionPersonDisplayName/PersonInImage

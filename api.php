@@ -19,7 +19,7 @@ $action = $_GET['action'] ?? $_POST['action'] ?? '';
 /** Show's filter for search and search_ids: '' (every photo), 'fixed' (photos a fix replaced), or
  *  'fixed:<step>' (those whose fixes include that kind of change, Fixes::STEPS). */
 function pf_only_filter(string $only): string {
-    if ($only === 'fixed') return 'fixed';
+    if ($only === 'fixed' || $only === 'videos' || $only === 'photos') return $only;
     return in_array($only, ['fixed:blur', 'fixed:colour', 'fixed:enlarge', 'fixed:cloud', 'fixed:smaller'], true) ? $only : '';
 }
 
@@ -274,7 +274,7 @@ try {
                 if (isset(Deblur::GEMINI_MODELS[$in['gemini_model']])) $current['gemini_model'] = $in['gemini_model'];
             }
             foreach (['export_description', 'export_tags', 'export_ocr_text',
-                     'export_replace_description', 'export_overwrite_original', 'update_check', 'watch_folders'] as $k) {
+                     'export_replace_description', 'export_overwrite_original', 'update_check', 'watch_folders', 'videos'] as $k) {
                 if (isset($in[$k])) $current[$k] = (bool)$in[$k];
             }
             pf_save_settings($current);
@@ -299,7 +299,7 @@ try {
         }
         case 'scan': {
             $s = pf_load_settings();
-            $result = Indexer::scan($s['photo_dirs'], $s['excluded_dirs'] ?? []);
+            $result = Indexer::scan($s['photo_dirs'], $s['excluded_dirs'] ?? [], !empty($s['videos']));
             // New photos found: describe them now rather than waiting for Start indexing.
             $result['indexing'] = $result['new_files'] > 0 && Indexer::autoStart($s);
             $result['stats'] = Db::stats();
@@ -487,7 +487,11 @@ try {
                     $failed[] = ['id' => $id, 'path' => $path, 'error' => $res['error']];
                 }
             }
-            if ($removeIds) Db::deleteImages($removeIds);
+            if ($removeIds) {
+                Db::deleteImages($removeIds);
+                require_once __DIR__ . '/lib/Video.php';
+                foreach ($removeIds as $gone) Video::forget($gone);   // a video's poster and playback copy
+            }
 
             $versionsGone = count(array_filter($removeIds, static fn($id) => isset($versionIds[$id])));
             pf_json([
@@ -527,8 +531,48 @@ try {
             require_once __DIR__ . '/lib/Exif.php';
             require_once __DIR__ . '/lib/Restore.php';
             $kept = Restore::keptOriginal((string)$row['path']);
-            pf_json(Exif::details((string)$row['path']) + ['alt' => isset($row['gps_alt']) && $row['gps_alt'] !== null ? (float)$row['gps_alt'] : null,
+            $video = ($row['media'] ?? 'photo') === 'video'
+                ? ['video' => true, 'duration' => $row['duration'] !== null ? (float)$row['duration'] : null, 'codec' => (string)($row['vcodec'] ?? ''),
+                   'width' => (int)$row['width'], 'height' => (int)$row['height'],
+                   'type' => strtoupper(pathinfo((string)$row['path'], PATHINFO_EXTENSION)) . ' video' . (!empty($row['vcodec']) ? ' (' . strtoupper((string)$row['vcodec']) . ')' : ''),
+                   'taken' => !empty($row['taken_at']) ? str_replace('T', ' ', (string)$row['taken_at']) : null]
+                : [];
+            pf_json($video + Exif::details((string)$row['path']) + ['alt' => isset($row['gps_alt']) && $row['gps_alt'] !== null ? (float)$row['gps_alt'] : null,
                 'kept_original' => $kept !== null ? basename($kept) : null, 'fixes' => Fixes::decode($row['fixes'] ?? null)]);
+        }
+        // ---- Videos (lib/Video.php) ----
+        case 'video_play': {
+            // What the viewer plays: the file itself, or (a format or codec the browser cannot play,
+            // or ?copy=1 after the browser failed on the original) the playback copy, made now if
+            // the worker has not made it yet.
+            require_once __DIR__ . '/lib/Video.php';
+            $id = preg_replace('/[^a-f0-9]/i', '', (string)($_GET['id'] ?? ''));
+            $row = $id !== '' ? Db::getById($id) : null;
+            if (!$row || ($row['media'] ?? '') !== 'video') pf_json(['error' => 'not a video'], 404);
+            $path = (string)$row['path'];
+            if (!pf_path_inside_roots($path, pf_load_settings()['photo_dirs'] ?? [])) pf_json(['error' => 'outside configured photo folders'], 403);
+            if (!is_file($path)) pf_json(['error' => 'The video is not on disk (it was moved, or OneDrive is offline).'], 404);
+            $copy = !empty($_GET['copy']) || Video::needsPlayCopy($path, (string)($row['vcodec'] ?? ''));
+            if (!$copy) pf_json(['url' => 'file.php?id=' . $id, 'copy' => false]);
+            if (!Video::ready()) pf_json(['error' => 'Video support (FFmpeg) is not set up yet, so this video cannot be converted to play here.'], 409);
+            $made = !is_file(Video::playPath($id));
+            if ($made) {
+                set_time_limit(0);
+                ignore_user_abort(true);
+                try { Video::makePlayCopy($id, $path); }
+                catch (Throwable $e) { pf_json(['error' => $e->getMessage()], 500); }
+            }
+            pf_json(['url' => 'file.php?id=' . $id . '&play=1&v=' . filemtime(Video::playPath($id)), 'copy' => true, 'made' => $made]);
+        }
+        case 'video_status': {
+            require_once __DIR__ . '/lib/Video.php';
+            $pdo = Db::get();
+            pf_json(Video::setupStatus() + [
+                'enabled' => !empty(pf_load_settings()['videos']),
+                'videos' => (int)$pdo->query("SELECT COUNT(*) FROM images WHERE media = 'video' AND status = 'ok'")->fetchColumn(),
+                'waiting' => (int)$pdo->query("SELECT COUNT(*) FROM images WHERE media = 'video' AND status = 'pending'")->fetchColumn(),
+                'mb' => (int)round(Video::FFMPEG['bytes'] / 1048576),
+            ]);
         }
         // ---- Restore the original (lib/Restore.php): undo "Replace the original" ----
         case 'restore_original': {

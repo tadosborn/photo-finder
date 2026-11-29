@@ -35,7 +35,9 @@ final class Share {
         '-IPTC:Country-PrimaryLocationName=', '-IPTC:Country-PrimaryLocationCode=',
     ];
     /** Formats ExifTool writes. (BMP carries no metadata, so there is no location to take out.) */
-    private const WRITABLE = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff'];
+    private const WRITABLE = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff', 'mp4', 'm4v', 'mov', '3gp'];
+    /** Where phones keep a video's location (Samsung: UserData, iPhone: Keys), besides XMP. */
+    private const VIDEO_NO_LOCATION = ['-UserData:GPSCoordinates=', '-UserData:GPSCoordinates-eng=', '-Keys:GPSCoordinates=', '-XMP-exif:GPS*='];
     /** Formats made smaller. TIFF stays full size (GD cannot read it), and so does GIF (it may be animated). */
     private const SHRINKABLE = ['jpg', 'jpeg', 'png', 'webp', 'bmp'];
 
@@ -117,7 +119,8 @@ final class Share {
                     $jobs[] = [$k, $args, $dest, $gdFile];
                 }
             } else {
-                $jobs[] = [$k, [...self::NO_LOCATION, '-o', pf_norm_path($dest), pf_norm_path($path)], $dest, ''];
+                $strip = in_array($ext, ['mp4', 'm4v', 'mov', '3gp'], true) ? self::VIDEO_NO_LOCATION : self::NO_LOCATION;
+                $jobs[] = [$k, [...$strip, '-o', pf_norm_path($dest), pf_norm_path($path)], $dest, ''];
             }
             $entry['path'] = $dest;
             $files[] = $entry;

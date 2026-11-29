@@ -38,5 +38,12 @@ folder (normally `C:\Program Files\Photo Finder`).
   folder, with the runtime above if it is not there yet), checked against SHA-256s pinned in
   `lib\Deblur.php`, from OpenCV's model zoo on Hugging Face: YuNet face detection (Shiqi Yu,
   MIT) and SFace face recognition (Yaoyao Zhong; ONNX conversion by Chengrui Wang; Apache 2.0).
+- **FFmpeg, for videos.** Downloaded only when the first video is indexed (into
+  `%LOCALAPPDATA%\Photo Finder\video`), checked against a SHA-256 pinned in `lib\Video.php`: the
+  "essentials" Windows build of FFmpeg 9.1 by Gyan.dev, from its GitHub release
+  (github.com/GyanD/codexffmpeg). FFmpeg (the FFmpeg developers) and the libraries in that build
+  (such as x264) are under the GNU GPL version 3; the license text is kept beside it as
+  `LICENSE.txt`, and the source is at https://ffmpeg.org. Photo Finder only runs it as a
+  separate program, to read frames from videos and make playback copies.
 - **Google Gemini** (the optional cloud AI of Fix blur and Enlarge) is used through the user's own
   Google API key, under Google's terms.

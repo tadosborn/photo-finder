@@ -22,7 +22,8 @@ you choose a cloud option; only photos in the folders you chose are indexed.
   privacy policy applies.
 
 Before a photo is sent, it is reduced to at most 1568 pixels on the long side (Settings >
-"Max image dimension sent to the AI"). The **Test with a sample picture** button in Settings
+"Max image dimension sent to the AI"). A video is never sent: four frames from it, put together
+as one picture of the same size, are sent instead (its sound is not). The **Test with a sample picture** button in Settings
 sends a small picture Photo Finder draws itself, not one of your photos.
 
 Your API keys are stored only on your PC, in `%LOCALAPPDATA%\Photo Finder\settings.json`, and

@@ -193,6 +193,14 @@ final class Db {
             }
         }
         // ---- end People ----
+        // Videos (lib/Video.php): 'photo' | 'video', the length in seconds and the video codec.
+        if (!in_array('media', $colNames, true)) {
+            $pdo->exec("ALTER TABLE images ADD COLUMN media TEXT NOT NULL DEFAULT 'photo'");
+        }
+        foreach (['duration' => 'REAL', 'vcodec' => 'TEXT'] as $col => $type) {
+            if (!in_array($col, $colNames, true)) $pdo->exec("ALTER TABLE images ADD COLUMN {$col} {$type}");
+        }
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_images_media ON images(media)');
         // taken_at already exists in initial schema (top of file) — just make sure
         // there's an index so future map/timeline views are fast.
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_images_taken_at ON images(taken_at)');
@@ -283,10 +291,12 @@ final class Db {
                 ->execute([':size' => $size, ':mtime' => $mtime, ':path' => $path]);
             return false;
         }
+        require_once __DIR__ . '/Video.php';
         $pdo->prepare(
-            "INSERT INTO images (id, path, size, mtime, status, folder_year)
-             VALUES (:id, :path, :size, :mtime, 'pending', :fy)"
-        )->execute([':id' => $id, ':path' => $path, ':size' => $size, ':mtime' => $mtime, ':fy' => self::folderYear($path)]);
+            "INSERT INTO images (id, path, size, mtime, status, folder_year, media)
+             VALUES (:id, :path, :size, :mtime, 'pending', :fy, :m)"
+        )->execute([':id' => $id, ':path' => $path, ':size' => $size, ':mtime' => $mtime, ':fy' => self::folderYear($path),
+                    ':m' => Video::isVideo($path) ? 'video' : 'photo']);
         $pdo->prepare('DELETE FROM index_removed WHERE id = :id')->execute([':id' => $id]);
         return true;
     }
@@ -298,6 +308,11 @@ final class Db {
             if (preg_match('/^(19[5-9]\d|20[0-9]\d)(?:$|[ _\-.])/', $dirs[$i], $m)) return $m[1];
         }
         return '';
+    }
+
+    public static function setVideoInfo(string $id, ?float $duration, string $codec): void {
+        self::get()->prepare("UPDATE images SET media = 'video', duration = :d, vcodec = :c WHERE id = :id")
+            ->execute([':d' => $duration, ':c' => $codec, ':id' => $id]);
     }
 
     public static function markIndexed(string $id, array $analysis, int $width, int $height, ?string $describedBy = null): void {
@@ -503,7 +518,7 @@ final class Db {
                 SUM(CASE WHEN status = 'error' AND COALESCE(error_acknowledged, 0) = 0 THEN 1 ELSE 0 END) AS errors,
                 SUM(CASE WHEN status = 'error' AND COALESCE(error_acknowledged, 0) = 1 THEN 1 ELSE 0 END) AS errors_acknowledged,
                 SUM(CASE WHEN status = 'ok' AND exported_at IS NOT NULL AND (indexed_at IS NULL OR exported_at >= indexed_at) THEN 1 ELSE 0 END) AS exported,
-                SUM(CASE WHEN status = 'ok' AND (exported_at IS NULL OR exported_at < indexed_at) AND (export_error IS NULL OR export_error = '') THEN 1 ELSE 0 END) AS export_pending,
+                SUM(CASE WHEN status = 'ok' AND (exported_at IS NULL OR exported_at < indexed_at) AND (export_error IS NULL OR export_error = '')" . self::EXPORTABLE_SQL . " THEN 1 ELSE 0 END) AS export_pending,
                 SUM(CASE WHEN export_error IS NOT NULL AND export_error != '' AND COALESCE(export_error_acknowledged, 0) = 0 THEN 1 ELSE 0 END) AS export_errors,
                 SUM(CASE WHEN export_error IS NOT NULL AND export_error != '' AND COALESCE(export_error_acknowledged, 0) = 1 THEN 1 ELSE 0 END) AS export_errors_acknowledged,
                 SUM(CASE WHEN lat IS NOT NULL AND lon IS NOT NULL THEN 1 ELSE 0 END) AS with_location,
@@ -525,12 +540,15 @@ final class Db {
         ];
     }
 
+    /** Embed metadata leaves out videos ExifTool cannot write (Video::WRITABLE_EXTS: MP4, MOV...). */
+    public const EXPORTABLE_SQL = " AND (media <> 'video' OR lower(path) LIKE '%.mp4' OR lower(path) LIKE '%.m4v' OR lower(path) LIKE '%.mov' OR lower(path) LIKE '%.3gp')";
+
     public static function nextExportPending(int $limit): array {
         $stmt = self::get()->prepare(
             "SELECT id, path, description, tags, text_in_image FROM images
              WHERE status = 'ok'
                AND (exported_at IS NULL OR exported_at < indexed_at)
-               AND (export_error IS NULL OR export_error = '')
+               AND (export_error IS NULL OR export_error = '')" . self::EXPORTABLE_SQL . "
              ORDER BY rowid ASC LIMIT :n"
         );
         $stmt->bindValue(':n', $limit, PDO::PARAM_INT);
@@ -634,13 +652,15 @@ final class Db {
         self::get()->exec('UPDATE worker_status SET last_processed = 0, last_errors = 0 WHERE id = 1');
     }
 
-    public static function nextPending(int $limit): array {
+    /** $videos false: leave videos waiting (video support off in Settings, or FFmpeg could not be
+     *  set up yet). New photos come first, then new videos, then re-describes. */
+    public static function nextPending(int $limit, bool $videos = true): array {
         // Skip rows the user has manually edited — they don't want re-indexing.
         $stmt = self::get()->prepare(
-            "SELECT id, path, status FROM images
+            "SELECT id, path, status, media FROM images
              WHERE (status = 'pending' OR (status = 'ok' AND COALESCE(redescribe, 0) = 1))
-               AND description_manual = 0
-             ORDER BY (status = 'ok') ASC, rowid ASC LIMIT :n"
+               AND description_manual = 0" . ($videos ? '' : " AND media = 'photo'") . "
+             ORDER BY (status = 'ok') ASC, (media = 'video') ASC, rowid ASC LIMIT :n"
         );
         $stmt->bindValue(':n', $limit, PDO::PARAM_INT);
         $stmt->execute();
@@ -743,7 +763,7 @@ final class Db {
     public static function search(string $query, int $limit = 100, int $offset = 0, string $sort = 'new', int $since = 0, string $only = ''): array {
         $query = trim($query);
         $date = "COALESCE(NULLIF(i.taken_at, ''), NULLIF(i.folder_year, ''))";
-        $cols = "i.id, i.path, i.description, i.tags, i.faces, i.width, i.height, i.lat, i.lon, i.taken_at, i.updated_at, i.fixes, {$date} AS sort_date";
+        $cols = "i.id, i.path, i.description, i.tags, i.faces, i.width, i.height, i.lat, i.lon, i.taken_at, i.updated_at, i.fixes, i.media, i.duration, i.vcodec, {$date} AS sort_date";
         $order = match ($sort) {
             'old'       => "({$date} IS NULL), {$date} ASC, i.path",
             'folder'    => 'i.path',
@@ -755,7 +775,8 @@ final class Db {
         $fixed = $only === 'fixed' || str_starts_with($only, 'fixed:');
         if ($fixed && $only !== 'fixed') require_once __DIR__ . '/Fixes.php';
         $recent = ($since > 0 ? ' AND i.updated_at >= ' . $since : '') . ($fixed ? ' AND i.replaced_with IS NOT NULL' : '')
-            . ($fixed && $only !== 'fixed' ? Fixes::stepSql(substr($only, 6)) : '');
+            . ($fixed && $only !== 'fixed' ? Fixes::stepSql(substr($only, 6)) : '')
+            . match ($only) { 'videos' => " AND i.media = 'video'", 'photos' => " AND i.media = 'photo'", default => '' };
         $page = function (PDOStatement $stmt) use ($limit, $offset): array {
             $stmt->bindValue(':n', $limit, PDO::PARAM_INT);
             $stmt->bindValue(':o', $offset, PDO::PARAM_INT);

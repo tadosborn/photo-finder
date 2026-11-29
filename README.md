@@ -13,6 +13,12 @@ you can search instantly.
   time. Subfolders are included; folders named `Screenshots` are skipped by default. New photos
   (for example your phone's camera roll syncing into OneDrive) are found within a minute or two
   and described by themselves; Settings > Folders can turn that off.
+- **Videos.** Videos in your folders are described from four of their frames (about what a
+  photo costs), found by search, dated and placed like the photos around them, and play in the
+  photo view. Videos a browser cannot play as they are (.avi, .wmv, some phone videos) get a
+  playback copy; the original is never changed. Share, Delete and Embed metadata (MP4 and MOV)
+  work for videos too; Fix blur, Enhance, Rotate, People and Clean up are for photos. The first
+  video downloads FFmpeg, a free video tool (about 114 MB, once).
 - **Searchable descriptions.** Each photo gets a description, tags and any text visible in it
   (signs, documents), plus GPS location, capture date and face names from the photo's own
   metadata (e.g. from digiKam). Switch AI models any time; Photo Finder remembers which model

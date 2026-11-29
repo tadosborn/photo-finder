@@ -52,12 +52,12 @@ while (true) {
     if (!empty($settings['watch_folders']) && $now - $lastWatch >= Indexer::WATCH_SECONDS) {
         $lastWatch = $now;
         try {
-            $added = Indexer::watchFolders($settings['photo_dirs'] ?? [], $settings['excluded_dirs'] ?? []);
+            $added = Indexer::watchFolders($settings['photo_dirs'] ?? [], $settings['excluded_dirs'] ?? [], !empty($settings['videos']));
             if ($added > 0) {
                 // Describe them now, unless no AI is set up yet (the page asks for one) or a whole
                 // library is waiting (Start indexing, so the cost is the user's call).
                 $started = Indexer::autoStart($settings);
-                log_line('Found ' . $added . ' new photo' . ($added === 1 ? '' : 's') . ' in your photo folders.'
+                log_line('Found ' . Indexer::newItemsText($added, Indexer::$lastWatchVideos) . ' in your photo folders.'
                     . ($started ? '' : ' They wait for Start indexing (more than ' . Indexer::AUTO_DESCRIBE_MAX . ' to describe, or no AI set up).'));
             }
         } catch (Throwable $e) {

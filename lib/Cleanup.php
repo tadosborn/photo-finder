@@ -241,7 +241,7 @@ final class Cleanup {
         $t0 = microtime(true);
         $pdo = Db::get();
         $st = $pdo->prepare(
-            "SELECT id FROM images WHERE status = 'ok' AND analyzed_at IS NULL ORDER BY rowid LIMIT :n"
+            "SELECT id FROM images WHERE status = 'ok' AND media = 'photo' AND analyzed_at IS NULL ORDER BY rowid LIMIT :n"
         );
         $st->bindValue(':n', $limit, PDO::PARAM_INT);
         $st->execute();
@@ -274,7 +274,7 @@ final class Cleanup {
                     SUM(analyzed_at IS NOT NULL) AS analyzed,
                     SUM(analyzed_at IS NOT NULL AND dhash IS NULL) AS no_thumbnail,
                     SUM(COALESCE(cleanup_keep, 0) = 1) AS kept
-             FROM images WHERE status = 'ok'"
+             FROM images WHERE status = 'ok' AND media = 'photo'"
         )->fetch(PDO::FETCH_ASSOC) ?: [];
         $total = (int)($r['total'] ?? 0);
         $analyzed = (int)($r['analyzed'] ?? 0);
@@ -338,13 +338,13 @@ final class Cleanup {
         try {
             $st = $pdo->prepare(
                 "SELECT i.id, i.description FROM images_fts f JOIN images i ON i.id = f.id
-                 WHERE images_fts MATCH :q AND i.status = 'ok'"
+                 WHERE images_fts MATCH :q AND i.status = 'ok' AND i.media = 'photo'"
             );
             $st->execute([':q' => $fts]);
             $rows = $st->fetchAll(PDO::FETCH_ASSOC);
         } catch (PDOException) {
             $rows = $pdo->query(
-                "SELECT id, description FROM images WHERE status = 'ok' AND (description LIKE '%blur%'
+                "SELECT id, description FROM images WHERE status = 'ok' AND media = 'photo' AND (description LIKE '%blur%'
                  OR description LIKE '%focus%' OR description LIKE '%expos%' OR description LIKE '%dark%'
                  OR description LIKE '%black%' OR description LIKE '%resolution%' OR description LIKE '%blank%'
                  OR description LIKE '%pixelat%' OR description LIKE '%identifiable%' OR description LIKE '%unclear%'
@@ -488,7 +488,7 @@ final class Cleanup {
         // SQLite orders every number before any text, so every photo would count as small.
         $rows = Db::get()->query(
             'SELECT ' . self::ROW_COLS . " FROM images
-             WHERE status = 'ok' AND gallery_hidden = 0 AND width > 0 AND height > 0 AND MAX(width, height) < " . (int)self::SMALL_SIDE . "
+             WHERE status = 'ok' AND media = 'photo' AND gallery_hidden = 0 AND width > 0 AND height > 0 AND MAX(width, height) < " . (int)self::SMALL_SIDE . "
                AND COALESCE(cleanup_keep, 0) = 0
              ORDER BY width * height ASC, path"
         )->fetchAll(PDO::FETCH_ASSOC);
@@ -504,7 +504,7 @@ final class Cleanup {
         $caps = array_values(array_unique([1568, (int)(pf_load_settings()['max_image_dim'] ?? 1568)]));
         $pdo = Db::get();
         $rows = $pdo->query("SELECT id, path, width, height FROM images
-                             WHERE status = 'ok' AND (MAX(width, height) IN (" . implode(',', array_map('intval', $caps)) . ")
+                             WHERE status = 'ok' AND media = 'photo' AND (MAX(width, height) IN (" . implode(',', array_map('intval', $caps)) . ")
                                 OR path LIKE '% (restored%).jpg' OR path LIKE '% (deblurred%).jpg')")
                     ->fetchAll(PDO::FETCH_ASSOC);
         if (!$rows) return;

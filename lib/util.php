@@ -59,6 +59,8 @@ function pf_load_settings(): array {
         'update_check' => true,
         // Add and describe new photos in the photo folders by themselves (Settings > Folders).
         'watch_folders' => true,
+        // Index videos too (lib/Video.php; FFmpeg is downloaded the first time one needs it).
+        'videos' => true,
     ];
     if (!is_file(PF_SETTINGS_FILE)) return $defaults;
     $raw = file_get_contents(PF_SETTINGS_FILE);
@@ -106,6 +108,14 @@ function pf_kept_original_path(string $path): string {
 function pf_is_image_file(string $path): bool {
     $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
     return in_array($ext, PF_IMAGE_EXTS, true);
+}
+
+/** A photo, or ($videos: Settings > Photo folders > Include videos) a video (lib/Video.php). */
+function pf_is_media_file(string $path, bool $videos): bool {
+    if (pf_is_image_file($path)) return true;
+    if (!$videos) return false;
+    require_once __DIR__ . '/Video.php';
+    return Video::isVideo($path);
 }
 
 function pf_path_inside_roots(string $absPath, array $roots): bool {
@@ -342,6 +352,15 @@ function pf_mime_for_ext(string $ext): string {
         'webp' => 'image/webp',
         'bmp' => 'image/bmp',
         'tif', 'tiff' => 'image/tiff',
+        'mp4', 'm4v' => 'video/mp4',
+        'mov' => 'video/quicktime',
+        'webm' => 'video/webm',
+        'avi' => 'video/x-msvideo',
+        'wmv' => 'video/x-ms-wmv',
+        'mkv' => 'video/x-matroska',
+        '3gp' => 'video/3gpp',
+        'mts', 'm2ts' => 'video/mp2t',
+        'mpg', 'mpeg' => 'video/mpeg',
         default => 'application/octet-stream',
     };
 }

@@ -4,6 +4,7 @@ require_once __DIR__ . '/lib/util.php';
 require_once __DIR__ . '/lib/Db.php';
 require_once __DIR__ . '/lib/version.php';
 require_once __DIR__ . '/lib/Deblur.php';   // Deblur::ENLARGE_MAX_SIDE for the photo view's Enlarge button
+require_once __DIR__ . '/lib/Video.php';    // Video::FFMPEG for Settings' download size
 Db::get();
 $settings = pf_load_settings();
 $apiKeySet = $settings['api_key'] !== '';
@@ -137,6 +138,9 @@ $apiKeySet = $settings['api_key'] !== '';
   dialog.lightbox::backdrop { background: rgba(0,0,0,0.95); }
   dialog.lightbox img { max-width: 100vw; max-height: 100vh; object-fit: contain; cursor: zoom-out; }
   dialog.lightbox img.lb-pending { visibility: hidden; }
+  /* A video sits above the description so its own controls are not under it. */
+  dialog.lightbox video { max-width: 100vw; max-height: calc(100vh - 230px); align-self: flex-start; margin-top: 60px; background: #000; outline: none; }
+  .card .vid-badge { position: absolute; left: 6px; bottom: 6px; background: rgba(0,0,0,0.85); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; pointer-events: none; }
   dialog.lightbox .lb-status { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #fff; background: rgba(0,0,0,0.75); padding: 10px 16px; border-radius: 8px; font-size: 14px; display: none; pointer-events: none; }
   dialog.lightbox .lb-status.show { display: block; }
   dialog.lightbox .lb-meta { position: absolute; bottom: 0; left: 0; right: 0; color: #fff; padding: 14px 20px 18px; background: linear-gradient(transparent, rgba(0,0,0,0.85) 30%); transition: opacity 0.2s; }
@@ -682,6 +686,8 @@ $apiKeySet = $settings['api_key'] !== '';
       <option value="fixed:enlarge">Fixed: enlarged</option>
       <option value="fixed:cloud">Fixed: redrawn by cloud AI</option>
       <option value="fixed:smaller">Fixed: now smaller than the original</option>
+      <option value="videos">Videos only</option>
+      <option value="photos">Photos only (no videos)</option>
     </select>
     <span class="viewbar-gap"></span>
     <label for="sortSel">Order</label>
@@ -736,6 +742,9 @@ $apiKeySet = $settings['api_key'] !== '';
         <div class="hint">Subfolders are included. Backslashes or forward slashes both work.</div>
         <label class="set-check spaced"><input id="watchFolders" type="checkbox"> Add new photos automatically</label>
         <div class="hint">Photo Finder checks these folders every minute and describes new photos as they arrive, for example from your phone's camera roll in OneDrive. When more than 500 are waiting (a big folder just added), they wait for Start indexing. Turn it off to add photos only with Scan folders.</div>
+        <label class="set-check spaced"><input id="videosOn" type="checkbox"> Include videos</label>
+        <div class="hint" id="videoHint">Videos in these folders are described from four of their frames, about what a photo costs, and play in the photo view. The first one downloads FFmpeg, a free video tool (about <?= (int)round(Video::FFMPEG['bytes'] / 1048576) ?> MB, once). Videos a browser cannot play as they are (.avi, .wmv, some phone videos) get a playback copy; the original is never changed.</div>
+        <div class="hint" id="videoStatus"></div>
         <button type="button" id="consolFromSettings" class="set-inline-btn">Find photos elsewhere on this PC…</button>
 
         <label for="excludedDirs">Folder names to skip (one per line)</label>
@@ -945,6 +954,7 @@ $apiKeySet = $settings['api_key'] !== '';
 <dialog id="lightbox" class="lightbox">
   <button class="lb-nav lb-prev" id="lbPrev" title="Previous (←)">‹</button>
   <img id="lbImg" alt="">
+  <video id="lbVideo" controls playsinline preload="metadata" hidden></video>
   <div class="lb-face-layer" id="lbFaceLayer" hidden></div>
   <div class="lb-status" id="lbStatus" role="status" aria-live="polite"></div>
   <button class="lb-nav lb-next" id="lbNext" title="Next (→)">›</button>
@@ -968,7 +978,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <div class="tags" id="lbWhere"></div>
     <div class="tags" id="lbPath"></div>
     <div class="lb-details" id="lbDetails"></div>
-    <div class="tags" style="margin-top:8px; opacity:0.6;">Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · E: edit · F: faces · S: share · Esc: close</div>
+    <div class="tags" id="lbKeys" style="margin-top:8px; opacity:0.8;">Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · E: edit · F: faces · S: share · Esc: close</div>
   </div>
   <div class="lb-editor" id="lbEditor">
     <h3>Edit metadata <span class="manual-badge" id="lbManualBadge" style="display:none">manually edited — worker won't overwrite</span></h3>
@@ -1535,7 +1545,7 @@ function renderResults(rows) {
       h.appendChild(lab);
       const c = document.createElement('span');
       c.className = 'group-count';
-      c.textContent = g.count + (g.count === 1 ? ' photo' : ' photos') + (g.more ? '+' : '');
+      c.textContent = groupCountText(g.count - (g.videos || 0), g.videos || 0) + (g.more ? '+' : '');
       h.appendChild(c);
       frag.appendChild(h);
     }
@@ -1565,6 +1575,12 @@ function renderResults(rows) {
       w.addEventListener('click', () => dbOpen(row, 'review'));
     } else {
       card.querySelector('.imgwrap').addEventListener('click', () => openLightbox(idx));
+    }
+    if (row.media === 'video') {
+      const b = document.createElement('span');
+      b.className = 'vid-badge';
+      b.textContent = '▶ ' + (fmtDuration(row.duration) || 'video');
+      card.querySelector('.imgwrap').appendChild(b);
     }
     const fx = fixList(row);
     if (fx.length) {
@@ -1669,7 +1685,12 @@ function groupOf(row) {
       return d ? { key: d, label: d + ' (no exact date)' } : { key: 'none', label: 'No date' };
   }
 }
-/** Map of row index => {label, count, more} for each row that starts a group. */
+/** "12 photos", "3 videos", "12 photos, 3 videos". */
+function groupCountText(photos, videos) {
+  const p = photos ? photos + (photos === 1 ? ' photo' : ' photos') : '', v = videos ? videos + (videos === 1 ? ' video' : ' videos') : '';
+  return [p, v].filter(Boolean).join(', ') || '0 photos';
+}
+/** Map of row index => {label, count, videos, more} for each row that starts a group. */
 function groupHeadings(rows) {
   const out = new Map();
   if (view.group === 'none' || (view.sort === 'relevance' && $('#q').value.trim())) return out;
@@ -1681,7 +1702,8 @@ function groupHeadings(rows) {
       const a = fmt(first, { day: 'numeric', month: 'short', year: 'numeric' }), b = fmt(prev, { day: 'numeric', month: 'short', year: 'numeric' });
       l = a === b ? fmt(first, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }) : (view.sort === 'old' ? a + ' – ' + b : b + ' – ' + a);
     }
-    out.set(start, { label: l, count: end - start, more: false });
+    const videos = rows.slice(start, end).filter(isVideoRow).length;
+    out.set(start, { label: l, count: end - start, videos, more: false });
   };
   rows.forEach((row, i) => {
     let k, lab;
@@ -1871,8 +1893,59 @@ function lbStatus(text) {
 // photo's description). So the previous picture is hidden straight away, the photo's own thumbnail
 // (usually cached) stands in, and the full-size file replaces it when it arrives. Answers for a
 // photo the viewer has already moved past are ignored.
+// ---- Videos (lib/Video.php): played here; a format or codec the browser cannot play comes as the
+// playback copy the worker made (or api video_play makes now) ----
+const isVideoRow = r => !!r && r.media === 'video';
+function fmtDuration(s) {
+  if (s == null || s === '') return '';
+  s = Math.round(+s);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`;
+}
+let lbVidSeq = 0;
+function lbStopVideo() {
+  const v = $('#lbVideo');
+  lbVidSeq++;
+  if (v.getAttribute('src')) { v.pause(); v.removeAttribute('src'); v.load(); }
+  v.hidden = true;
+  $('#lightbox').classList.remove('is-video');
+}
+async function lbShowVideo(r) {
+  const v = $('#lbVideo'), img = $('#lbImg');
+  lbSeq++;   // drop late answers for the photo shown before
+  lbStopVideo();
+  const seq = lbVidSeq;
+  img.hidden = true;
+  img.removeAttribute('src');
+  $('#lightbox').classList.add('is-video');
+  v.hidden = false;
+  v.poster = 'thumb.php?id=' + r.id + '&poster=1';
+  v.dataset.copy = '';
+  lbStatus('');
+  const play = async copy => {
+    const slow = setTimeout(() => { if (seq === lbVidSeq) lbStatus(copy ? 'Getting this video ready to play here (converting it once)…' : 'Loading video…'); }, 600);
+    try {
+      const p = await api('video_play', { qs: 'id=' + encodeURIComponent(r.id) + (copy ? '&copy=1' : '') });
+      if (seq !== lbVidSeq) return;
+      v.dataset.copy = p.copy ? '1' : '';
+      v.src = p.url;
+      lbStatus('');
+    } catch (e) {
+      if (seq === lbVidSeq) lbStatus(e.message);
+    } finally { clearTimeout(slow); }
+  };
+  v.onerror = () => {
+    if (seq !== lbVidSeq || !v.getAttribute('src')) return;
+    if (!v.dataset.copy) play(true);   // the browser cannot play the original: the playback copy
+    else lbStatus('This video could not be played.');
+  };
+  await play(false);
+}
+
 function lbShowImage(r) {
+  lbStopVideo();
   const img = $('#lbImg');
+  img.hidden = false;
   const seq = ++lbSeq;
   const v = r.v ? '&v=' + r.v : '';
   const mine = () => seq === lbSeq && img.src.includes('id=' + r.id);
@@ -1905,9 +1978,17 @@ function openLightbox(idx) {
   if (idx < 0 || idx >= lastResults.length) return;
   lbIndex = idx;
   const r = lastResults[idx];
-  lbShowImage(r);
+  const video = isVideoRow(r);
+  if (video) lbShowVideo(r); else lbShowImage(r);
   // Enlarge is for small photos; when the size is not known the server decides.
-  $('#lbEnlBtn').hidden = !!(r.width && r.height && Math.max(r.width, r.height) > DB_ENLARGE_MAX);
+  $('#lbEnlBtn').hidden = video || !!(r.width && r.height && Math.max(r.width, r.height) > DB_ENLARGE_MAX);
+  // Fix blur, Enhance, Rotate and Faces are for photos.
+  ['#lbRotL', '#lbRotR', '#lbFixBtn', '#lbEnhBtn', '#lbFacesBtn'].forEach(s => { $(s).hidden = video; });
+  $('#lbKeys').textContent = video
+    ? 'Arrow keys: navigate · Space: play / pause · I: toggle info · E: edit · S: share · Esc: close'
+    : 'Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · E: edit · F: faces · S: share · Esc: close';
+  $('#lbShareBtn').title = video ? 'Share this video: email, nearby devices and other apps, or download (S)' : 'Share this photo: email, nearby devices and other apps, copy or download (S)';
+  $('#lbDelBtn').title = video ? 'Move this video to the Recycle Bin (Del)' : 'Move this photo, with its saved versions and kept original, to the Recycle Bin (Del)';
   $('#lbDesc').textContent = r.description || '';
   $('#lbFaces').textContent = r.faces ? '👤 people: ' + r.faces : '';
   $('#lbTags').textContent = r.tags ? 'tags: ' + r.tags : '';
@@ -1940,6 +2021,22 @@ async function lbLoadDetails(r) {
   try { d = await api('photo_details', { qs: 'id=' + encodeURIComponent(r.id) }); } catch (e) { return; }
   if (seq !== lbDetSeq) return;
   if (!d.exists) { el.textContent = 'The file is not on disk (it was moved, or OneDrive is offline).'; return; }
+  if (d.video) {
+    const vid = [], vfile = [];
+    if (d.width && d.height) vid.push(`${d.width.toLocaleString()} × ${d.height.toLocaleString()} px`);
+    if (d.duration != null) vid.push(fmtDuration(d.duration));
+    if (d.bytes) vid.push(cuFmtSize(d.bytes));
+    if (d.type) vid.push(d.type);
+    if (d.taken) vfile.push('recorded ' + d.taken);
+    if (d.modified) vfile.push('file modified ' + new Date(d.modified * 1000).toLocaleString());
+    [['🎬 ', vid], ['🗂 ', vfile]].forEach(([icon, parts]) => {
+      if (!parts.length) return;
+      const line = document.createElement('div');
+      line.textContent = icon + parts.join(' · ');
+      el.appendChild(line);
+    });
+    return;
+  }
   const img = [], cam = [], file = [];
   if (d.width && d.height) {
     img.push(`${d.width.toLocaleString()} × ${d.height.toLocaleString()} px (${(d.width * d.height / 1e6).toFixed(1)} MP)`);
@@ -2093,7 +2190,7 @@ async function deleteCurrentInLightbox() {
   openLightbox(Math.min(idx, lastResults.length - 1));
 }
 
-$('#lightbox').addEventListener('close', () => { lbSeq++; lbStatus(''); });   // drop late image answers
+$('#lightbox').addEventListener('close', () => { lbSeq++; lbStatus(''); lbStopVideo(); });   // drop late image answers; stop a video
 $('#lbEditBtn').addEventListener('click', openEditor);
 $('#lbDelBtn').addEventListener('click', deleteCurrentInLightbox);
 $('#lbCancel').addEventListener('click', closeEditor);
@@ -2129,10 +2226,14 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') { e.preventDefault(); navLightbox(1); }
   else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); $('#lightbox').classList.toggle('no-meta'); }
   else if (e.key === 'e' || e.key === 'E') { e.preventDefault(); openEditor(); }
-  else if (e.key === 'r') { e.preventDefault(); lbRotate('cw'); }
-  else if (e.key === 'R') { e.preventDefault(); lbRotate('ccw'); }
+  else if (e.key === ' ' && isVideoRow(lastResults[lbIndex])) {
+    // Space plays and pauses a video (the browser does this only while its controls have focus).
+    if (t !== $('#lbVideo')) { e.preventDefault(); const v = $('#lbVideo'); v.paused ? v.play().catch(() => {}) : v.pause(); }
+  }
+  else if (e.key === 'r' && !isVideoRow(lastResults[lbIndex])) { e.preventDefault(); lbRotate('cw'); }
+  else if (e.key === 'R' && !isVideoRow(lastResults[lbIndex])) { e.preventDefault(); lbRotate('ccw'); }
   else if (e.key === 'Delete') { e.preventDefault(); deleteCurrentInLightbox(); }
-  else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); lbFacesToggle(); }
+  else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !isVideoRow(lastResults[lbIndex])) { e.preventDefault(); lbFacesToggle(); }
   else if ((e.key === 's' || e.key === 'S') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); lbShare(); }
 });
 
@@ -2486,7 +2587,7 @@ $('#sortSel').addEventListener('change', () => { view.sort = $('#sortSel').value
 // Show: recently updated photos. Turning it on orders them by the change, newest first (unless the
 // order was chosen by hand meanwhile, turning it off goes back to the order before).
 $('#recentSel').addEventListener('change', () => {
-  view.only = $('#recentSel').value.startsWith('fixed') ? $('#recentSel').value : '';
+  view.only = /^(fixed|videos$|photos$)/.test($('#recentSel').value) ? $('#recentSel').value : '';
   view.days = +$('#recentSel').value || 0;
   if (view.days && view.sort !== 'updated') { view.autoSort = view.sort; view.sort = 'updated'; }
   else if (!view.days && view.autoSort) { view.sort = view.autoSort; view.autoSort = null; }
@@ -2877,6 +2978,20 @@ $('#reindexBtn').addEventListener('click', async () => {
   finally { btn.disabled = false; }
 });
 
+// Settings > Photo folders: how video support stands (api video_status).
+async function videoStatusShow() {
+  const el = $('#videoStatus');
+  el.textContent = '';
+  let v;
+  try { v = await api('video_status'); } catch (e) { return; }
+  const mb = b => Math.round(b / 1048576);
+  const counts = (v.videos || v.waiting) ? ` ${v.videos.toLocaleString()} videos indexed` + (v.waiting ? `, ${v.waiting.toLocaleString()} waiting.` : '.') : '';
+  if (v.state === 'ready') el.textContent = `Video support is set up (FFmpeg ${v.version}).` + counts;
+  else if (v.state === 'downloading') el.textContent = `Downloading FFmpeg: ${mb(v.bytes || 0)} of ${mb(v.total)} MB.` + counts;
+  else if (v.state === 'failed') el.textContent = `The FFmpeg download failed (${v.error || 'no details'}); it is tried again within the hour.` + counts;
+  else el.textContent = v.enabled ? 'FFmpeg is downloaded when the first video is indexed.' + counts : '';
+}
+
 $('#settingsBtn').addEventListener('click', async () => {
   const s = await api('settings_get');
   $('#photoDirs').value = (s.photo_dirs || []).join('\n');
@@ -2910,6 +3025,8 @@ $('#settingsBtn').addEventListener('click', async () => {
   $('#expOverwriteOrig').checked = s.export_overwrite_original;
   $('#updateAuto').checked = s.update_check !== false;
   $('#watchFolders').checked = s.watch_folders !== false;
+  $('#videosOn').checked = s.videos !== false;
+  videoStatusShow();
   $('#expBatchSize').value = s.export_batch_size;
   // Fix blur
   const gm = $('#geminiModel');
@@ -2973,6 +3090,7 @@ $('#saveSettingsBtn').addEventListener('click', async () => {
   body.export_overwrite_original = $('#expOverwriteOrig').checked;
   body.update_check = $('#updateAuto').checked;
   body.watch_folders = $('#watchFolders').checked;
+  body.videos = $('#videosOn').checked;
   body.export_batch_size = parseInt($('#expBatchSize').value, 10);
   if ($('#geminiKey').value.trim()) body.gemini_api_key = $('#geminiKey').value.trim();
   if ($('#geminiModel').value) body.gemini_model = $('#geminiModel').value;
@@ -5828,7 +5946,7 @@ async function lbFacesLoad() {
   lbFacePopClose();
   lbf.faces = [];
   const r = lastResults[lbIndex];
-  if (!lbf.on || !r) { $('#lbFaceLayer').hidden = true; return; }
+  if (!lbf.on || !r || isVideoRow(r)) { $('#lbFaceLayer').hidden = true; return; }
   try {
     const d = await api('people_photo', { qs: 'id=' + encodeURIComponent(r.id) });
     if (seq !== lbf.seq) return;

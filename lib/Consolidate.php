@@ -1274,7 +1274,7 @@ final class Consolidate {
                 }
                 $scan = null;
                 if ($dirs) {
-                    $scan = Indexer::scan(array_values($dirs), $s['excluded_dirs'] ?? []);
+                    $scan = Indexer::scan(array_values($dirs), $s['excluded_dirs'] ?? [], !empty($s['videos']));
                     unset($scan['skipped_dirs']);
                 }
                 $run['meta']['scan'] = $scan;

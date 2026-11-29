@@ -17,7 +17,8 @@ interface PhotoDescriber {
     /** $people: who is in the photo, left to right, as the user named them in People (null for a
      *  face not named); [] when nobody is named. See Describer::userText().
      *  @return array{description:string,tags:string[],text_in_image:string} */
-    public function analyzeImage(string $jpegBytes, array $people = []): array;
+    /** $video: the picture is Video::sheet(), four frames from one video in a 2x2 grid. */
+    public function analyzeImage(string $jpegBytes, array $people = [], bool $video = false): array;
 
     /** Stored with each photo so a later switch of model can re-describe only what changed. */
     public function label(): string;
@@ -36,9 +37,13 @@ final class Describer {
 
     public const USER_TEXT = 'Catalog this image. Return JSON only.';
 
+    /** A video is sent as one picture: four frames from it, in order, in a 2x2 grid (Video::sheet). */
+    public const VIDEO_TEXT = 'This picture shows four frames from one video, in order: top left, top right, bottom left, bottom right. Catalog the video as a whole (what happens, where, who or what is in it, any text shown in it); do not describe it as a grid, collage or set of frames. Return JSON only.';
+
     /** The request text: with the people the owner named in People (left to right; null = a face
      *  not named), so the description says "Tad and Jane at the beach", not "a man and a woman". */
-    public static function userText(array $people = []): string {
+    public static function userText(array $people = [], bool $video = false): string {
+        if ($video) return self::VIDEO_TEXT;
         if (!array_filter($people, static fn($n) => $n !== null && $n !== '')) return self::USER_TEXT;
         $list = implode(', ', array_map(static fn($n) => $n === null || $n === '' ? '(someone not named)' : (string)$n, $people));
         $who = count($people) === 1 ? "The person in this photo, as named by its owner: {$list}."
