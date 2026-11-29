@@ -162,6 +162,9 @@ final class Db {
             confirmed_at INTEGER)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_face_image ON face(image_id)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_face_person ON face(person_id)');
+        // Photos the user removed from the index while the file stays (Errors > Remove): the folder
+        // watch does not add them back; Scan folders still does, as it always has.
+        $pdo->exec('CREATE TABLE IF NOT EXISTS index_removed (id TEXT PRIMARY KEY)');
         $pdo->exec('CREATE TABLE IF NOT EXISTS face_reject (
             face_id INTEGER NOT NULL,
             person_id INTEGER NOT NULL,
@@ -284,6 +287,7 @@ final class Db {
             "INSERT INTO images (id, path, size, mtime, status, folder_year)
              VALUES (:id, :path, :size, :mtime, 'pending', :fy)"
         )->execute([':id' => $id, ':path' => $path, ':size' => $size, ':mtime' => $mtime, ':fy' => self::folderYear($path)]);
+        $pdo->prepare('DELETE FROM index_removed WHERE id = :id')->execute([':id' => $id]);
         return true;
     }
 
@@ -1021,5 +1025,13 @@ final class Db {
         $pdo = self::get();
         $pdo->exec('DELETE FROM images');
         $pdo->exec('DELETE FROM images_fts');
+        $pdo->exec('DELETE FROM index_removed');
+    }
+
+    /** The user removes a photo from the index, keeping the file: remembered, so the folder watch
+     *  does not add it straight back. */
+    public static function forgetPhoto(string $id): void {
+        self::deleteImage($id);
+        self::get()->prepare('INSERT OR IGNORE INTO index_removed (id) VALUES (:id)')->execute([':id' => $id]);
     }
 }

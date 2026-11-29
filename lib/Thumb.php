@@ -64,7 +64,41 @@ final class Thumb {
         }
     }
 
+    /** The most memory one photo may take to decode: 2 GiB = about 260 megapixels. */
+    public const MAX_DECODE_BYTES = 2_147_483_648;
+
+    /** Make room to decode a $w x $h photo with GD: 4 bytes a pixel, twice (turning it upright
+     *  makes a second full copy), plus the scaled copy. Raises this process's memory_limit when
+     *  the photo needs more than it allows, so a big panorama is read instead of PHP dying with
+     *  "Allowed memory size exhausted" (that killed the worker on every start: one 130-megapixel
+     *  photo stopped indexing for a day). A photo too big even for MAX_DECODE_BYTES is refused
+     *  with an error the caller can record. */
+    public static function reserveMemory(int $w, int $h): void {
+        $need = memory_get_usage() + $w * $h * 8 + 64 * 1024 * 1024;
+        $limit = self::memoryLimitBytes();
+        if ($limit < 0 || $need <= $limit) return;
+        if ($need > self::MAX_DECODE_BYTES) {
+            throw new RuntimeException(sprintf('This photo is too large to read (%d x %d, %.0f megapixels).', $w, $h, $w * $h / 1e6));
+        }
+        ini_set('memory_limit', (string)$need);
+    }
+
+    /** memory_limit in bytes; -1 when there is none. */
+    public static function memoryLimitBytes(): int {
+        $v = trim((string)ini_get('memory_limit'));
+        if ($v === '' || $v === '-1') return -1;
+        $n = (int)$v;
+        return match (strtoupper(substr($v, -1))) {
+            'G' => $n * 1024 * 1024 * 1024,
+            'M' => $n * 1024 * 1024,
+            'K' => $n * 1024,
+            default => $n,
+        };
+    }
+
     public static function loadGd(string $path, int $type): \GdImage|false {
+        $info = @getimagesize($path);
+        if ($info) self::reserveMemory((int)$info[0], (int)$info[1]);
         return match ($type) {
             IMAGETYPE_JPEG => @imagecreatefromjpeg($path),
             IMAGETYPE_PNG => @imagecreatefrompng($path),

@@ -207,7 +207,11 @@ final class Share {
     private static function shrink(string $src, string $dest, string $outExt): ?int {
         $info = @getimagesize($src);
         if (!$info) return null;
-        $im = Thumb::loadGd($src, (int)$info[2]);
+        try {
+            $im = Thumb::loadGd($src, (int)$info[2]);
+        } catch (RuntimeException $e) {
+            return null;   // too large to read: skipped, the rest are still shared
+        }
         if (!$im) return null;
         $orient = (int)$info[2] === IMAGETYPE_JPEG && function_exists('exif_read_data') ? (int)(@exif_read_data($src)['Orientation'] ?? 1) : 1;
         $im = Thumb::applyOrientation($im, $src);

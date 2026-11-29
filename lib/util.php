@@ -57,6 +57,8 @@ function pf_load_settings(): array {
         'export_overwrite_original' => true,
         // Check GitHub for a newer release when the app opens (Settings > Updates).
         'update_check' => true,
+        // Add and describe new photos in the photo folders by themselves (Settings > Folders).
+        'watch_folders' => true,
     ];
     if (!is_file(PF_SETTINGS_FILE)) return $defaults;
     $raw = file_get_contents(PF_SETTINGS_FILE);

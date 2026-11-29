@@ -608,6 +608,7 @@ final class Deblur {
         if ($o === 1 && $info[2] === IMAGETYPE_JPEG && max($w, $h) <= $max && filesize($path) < 12_000_000) {
             return [(string)file_get_contents($path), $w, $h];
         }
+        Thumb::reserveMemory((int)$w, (int)$h);
         $src = @imagecreatefromstring((string)file_get_contents($path));
         if (!$src) throw new RuntimeException('This photo cannot be read.');
         $im = Enhance::orient(Enhance::fit($src, $max), $o);

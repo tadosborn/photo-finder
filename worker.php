@@ -28,11 +28,16 @@ function trim_worker_log(): void {
 log_line('Worker starting. PID=' . getmypid());
 Db::get();
 Db::workerHeartbeat('worker started');
+// The last run may have died on a photo (a fatal error no catch sees): count it, and set the
+// photo aside on the second death so it cannot stop the queue.
+$recovered = Indexer::recoverFromCrash();
+if ($recovered !== null) log_line($recovered);
 
 $idleSleep = 2;
 $lastSettingsLoad = 0;
 $settings = pf_load_settings();
 $consecutiveErrors = 0;
+$lastWatch = 0;
 
 while (true) {
     $now = time();
@@ -40,6 +45,24 @@ while (true) {
     if ($now - $lastSettingsLoad > 30) {
         $settings = pf_load_settings();
         $lastSettingsLoad = $now;
+    }
+
+    // New photos in the photo folders (the phone's camera roll syncing into OneDrive) are added
+    // and described without anyone clicking Scan folders (Settings > Folders can turn it off).
+    if (!empty($settings['watch_folders']) && $now - $lastWatch >= Indexer::WATCH_SECONDS) {
+        $lastWatch = $now;
+        try {
+            $added = Indexer::watchFolders($settings['photo_dirs'] ?? [], $settings['excluded_dirs'] ?? []);
+            if ($added > 0) {
+                // Describe them now, unless no AI is set up yet (the page asks for one) or a whole
+                // library is waiting (Start indexing, so the cost is the user's call).
+                $started = Indexer::autoStart($settings);
+                log_line('Found ' . $added . ' new photo' . ($added === 1 ? '' : 's') . ' in your photo folders.'
+                    . ($started ? '' : ' They wait for Start indexing (more than ' . Indexer::AUTO_DESCRIBE_MAX . ' to describe, or no AI set up).'));
+            }
+        } catch (Throwable $e) {
+            log_line('Looking for new photos failed: ' . $e->getMessage());
+        }
     }
 
     $status = Db::workerStatus();

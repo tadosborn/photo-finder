@@ -10,7 +10,9 @@ you can search instantly.
   (Ollama or LM Studio) so photos never leave it. Settings shows costs and requirements for
   each, and a **Test** button tries your choice on a sample picture.
 - **Your folders.** Setup starts with your OneDrive Pictures folder; add or remove folders any
-  time. Subfolders are included; folders named `Screenshots` are skipped by default.
+  time. Subfolders are included; folders named `Screenshots` are skipped by default. New photos
+  (for example your phone's camera roll syncing into OneDrive) are found within a minute or two
+  and described by themselves; Settings > Folders can turn that off.
 - **Searchable descriptions.** Each photo gets a description, tags and any text visible in it
   (signs, documents), plus GPS location, capture date and face names from the photo's own
   metadata (e.g. from digiKam). Switch AI models any time; Photo Finder remembers which model

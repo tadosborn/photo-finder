@@ -274,7 +274,7 @@ try {
                 if (isset(Deblur::GEMINI_MODELS[$in['gemini_model']])) $current['gemini_model'] = $in['gemini_model'];
             }
             foreach (['export_description', 'export_tags', 'export_ocr_text',
-                     'export_replace_description', 'export_overwrite_original', 'update_check'] as $k) {
+                     'export_replace_description', 'export_overwrite_original', 'update_check', 'watch_folders'] as $k) {
                 if (isset($in[$k])) $current[$k] = (bool)$in[$k];
             }
             pf_save_settings($current);
@@ -300,6 +300,8 @@ try {
         case 'scan': {
             $s = pf_load_settings();
             $result = Indexer::scan($s['photo_dirs'], $s['excluded_dirs'] ?? []);
+            // New photos found: describe them now rather than waiting for Start indexing.
+            $result['indexing'] = $result['new_files'] > 0 && Indexer::autoStart($s);
             $result['stats'] = Db::stats();
             pf_json($result);
         }
@@ -323,6 +325,9 @@ try {
             $watchdog = Db::workerWatchdog();
             $status = Db::workerStatus();
             if ($watchdog['attempted']) $status['watchdog'] = $watchdog;
+            // How many are indexed: the open gallery shows new photos when this goes up (the folder
+            // watch can add and describe one between two polls).
+            $status['indexed'] = (int)Db::get()->query("SELECT COUNT(*) FROM images WHERE status = 'ok'")->fetchColumn();
             pf_json($status);
         }
         case 'worker_start': {
@@ -418,7 +423,7 @@ try {
             $in = pf_input_json();
             $id = preg_replace('/[^a-f0-9]/i', '', (string)($in['id'] ?? ''));
             if (!$id) pf_json(['error' => 'missing id'], 400);
-            Db::deleteImage($id);
+            Db::forgetPhoto($id);
             pf_json(['ok' => true, 'stats' => Db::stats()]);
         }
         case 'clear_all': {

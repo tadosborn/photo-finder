@@ -106,6 +106,7 @@ $apiKeySet = $settings['api_key'] !== '';
   .set-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
   .set-row.nowrap { flex-wrap: nowrap; margin-top: 0; }
   .set-inline-btn { margin-top: 8px; }
+  .set-pane label.set-check.spaced { margin-top: 12px; }
   .set-checks { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
   .set-checks label, label.set-check { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--text); }
   input.narrow { width: 140px; }
@@ -733,6 +734,8 @@ $apiKeySet = $settings['api_key'] !== '';
         <label for="photoDirs" class="first">Photo folders (one per line)</label>
         <textarea id="photoDirs" placeholder="C:\Users\YourName\Pictures&#10;D:\Backups\Photos"></textarea>
         <div class="hint">Subfolders are included. Backslashes or forward slashes both work.</div>
+        <label class="set-check spaced"><input id="watchFolders" type="checkbox"> Add new photos automatically</label>
+        <div class="hint">Photo Finder checks these folders every minute and describes new photos as they arrive, for example from your phone's camera roll in OneDrive. When more than 500 are waiting (a big folder just added), they wait for Start indexing. Turn it off to add photos only with Scan folders.</div>
         <button type="button" id="consolFromSettings" class="set-inline-btn">Find photos elsewhere on this PC…</button>
 
         <label for="excludedDirs">Folder names to skip (one per line)</label>
@@ -1463,8 +1466,10 @@ async function api(action, opts = {}) {
   return data;
 }
 
+let shownIndexed = null, lastNewPhotosRefresh = 0;   // showNewPhotos: what the gallery last showed
 function setStats(s) {
   if (!s) return;
+  if (shownIndexed === null || s.indexed < shownIndexed) shownIndexed = s.indexed;   // the gallery's starting point (showNewPhotos); deletions lower it
   $('#pill-total .num').textContent = s.total;
   $('#pill-indexed .num').textContent = s.indexed;
   $('#pill-pending .num').textContent = s.pending;
@@ -2505,8 +2510,11 @@ $('#scanBtn').addEventListener('click', async () => {
     if (r.meta_faces) meta.push(`${r.meta_faces} face-tagged`);
     if (meta.length)  parts.push(`refreshed metadata on ${meta.join(' / ')}`);
     let msg = parts.join('. ') + '.';
+    if (r.indexing) msg += ' Describing the new ones now.';
+    else if (newCount) msg += ' Click Start indexing to describe them.';
     if (r.skipped_dirs.length) msg += ' Skipped (not found): ' + r.skipped_dirs.join(', ');
     toast(msg);
+    if (r.indexing) refreshWorkerStatus();
   } catch (e) { toast(e.message, 'err'); }
   $('#scanBtn').disabled = false;
 });
@@ -2514,9 +2522,22 @@ $('#scanBtn').addEventListener('click', async () => {
 let workerPollTimer = null;
 let workerWasActive = false;
 
+// New photos are added and described by themselves (the folder watch): when more are indexed,
+// show them, unless the user is in the middle of something (scrolled down, photos selected, a
+// dialog open); then they appear on the next search.
+function showNewPhotos(s) {
+  if (shownIndexed === null) { shownIndexed = s.indexed; return; }
+  if (s.indexed <= shownIndexed || Date.now() - lastNewPhotosRefresh < 15000) return;
+  if (window.scrollY >= 200 || selectedIds.size || document.querySelector('dialog[open]') || view.loading) return;
+  shownIndexed = s.indexed;
+  lastNewPhotosRefresh = Date.now();
+  doSearch();
+}
+
 async function refreshWorkerStatus() {
   try {
     const w = await api('worker_status');
+    if (typeof w.indexed === 'number') showNewPhotos({ indexed: w.indexed });
     const pill = $('#pill-worker');
     const setupNeeded = (w.last_log || '').toLowerCase().startsWith('setup-required');
     if (setupNeeded) showSetupBanner(w.last_log.replace(/^setup-required:\s*/i, ''));
@@ -2888,6 +2909,7 @@ $('#settingsBtn').addEventListener('click', async () => {
   $('#expReplaceDesc').checked = s.export_replace_description;
   $('#expOverwriteOrig').checked = s.export_overwrite_original;
   $('#updateAuto').checked = s.update_check !== false;
+  $('#watchFolders').checked = s.watch_folders !== false;
   $('#expBatchSize').value = s.export_batch_size;
   // Fix blur
   const gm = $('#geminiModel');
@@ -2950,6 +2972,7 @@ $('#saveSettingsBtn').addEventListener('click', async () => {
   body.export_replace_description = $('#expReplaceDesc').checked;
   body.export_overwrite_original = $('#expOverwriteOrig').checked;
   body.update_check = $('#updateAuto').checked;
+  body.watch_folders = $('#watchFolders').checked;
   body.export_batch_size = parseInt($('#expBatchSize').value, 10);
   if ($('#geminiKey').value.trim()) body.gemini_api_key = $('#geminiKey').value.trim();
   if ($('#geminiModel').value) body.gemini_model = $('#geminiModel').value;
