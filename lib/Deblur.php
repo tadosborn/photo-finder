@@ -655,18 +655,13 @@ final class Deblur {
 
     // ---- Saving ----
 
-    /** "<name> (<SUFFIX>).jpg" beside the original, never an existing file. The same suffix is not
-     *  repeated ("X (enlarged).jpg" enlarged again is "X (enlarged 2).jpg"); a different one is
-     *  added ("X (deblurred).jpg" enlarged is "X (deblurred) (enlarged).jpg"). */
+    /** "Originals\<name> (<SUFFIX>).jpg" (the photo's Originals folder), never an existing file.
+     *  The same suffix is not repeated ("X (enlarged).jpg" enlarged again is "X (enlarged 2).jpg");
+     *  a different one is added ("X (deblurred).jpg" enlarged is "X (deblurred) (enlarged).jpg"). */
     public static function copyPath(string $path, string $kind, ?string $suffix = null): string {
         $suffix ??= self::SUFFIX[$kind];
-        $dir = pf_norm_path(dirname($path));
         $stem = (string)preg_replace('/ \(' . preg_quote($suffix, '/') . '(?: \d+)?\)$/i', '', pathinfo($path, PATHINFO_FILENAME));
-        for ($n = 1; $n < 1000; $n++) {
-            $cand = $dir . '/' . $stem . ($n === 1 ? " ({$suffix})" : " ({$suffix} {$n})") . '.jpg';
-            if (!file_exists($cand)) return $cand;
-        }
-        throw new RuntimeException('Too many copies of this photo already');
+        return pf_free_version_path(pf_originals_dir($path), $stem, $suffix, 'jpg');
     }
 
     /** Write the job's result with the original's metadata: as a copy next to the original
@@ -710,9 +705,9 @@ final class Deblur {
         }
         $kept = null;
         if ($mode === 'replace') {
-            // The original is kept next to it as "<name> (original).jpg" (Clean up's Kept originals
-            // list deletes them in bulk when the user chooses); this version takes its name,
-            // description and place.
+            // The original is kept in the photo's Originals folder under its own name (Clean up's
+            // "Versions & originals" deletes them in bulk when the user chooses); this version
+            // takes its name, description and place.
             $keptPath = pf_kept_original_path($path);
             if (!@rename($path, $keptPath)) {
                 @unlink($tmp);

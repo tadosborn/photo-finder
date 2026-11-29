@@ -51,7 +51,8 @@ final class Indexer {
             );
             foreach ($iter as $fileInfo) {
                 $path = $fileInfo->getPathname();
-                if (!pf_is_media_file($path, $videos) || self::isExcluded($path, $excludedSet)) continue;
+                // Originals folders hold what Photo Finder keeps (indexed as it saves them), not new photos.
+                if (!pf_is_media_file($path, $videos) || pf_in_originals($path) || self::isExcluded($path, $excludedSet)) continue;
                 if (isset($known[pf_path_id(pf_norm_path($path))])) continue;
                 if (!$fileInfo->isFile()) continue;
                 $abs = pf_norm_path(realpath($path) ?: $path);
@@ -182,7 +183,7 @@ final class Indexer {
             foreach ($iter as $fileInfo) {
                 if (!$fileInfo->isFile()) continue;
                 $path = $fileInfo->getPathname();
-                if (!pf_is_media_file($path, $videos)) continue;
+                if (!pf_is_media_file($path, $videos) || pf_in_originals($path)) continue;   // Photo Finder's own (see watchFolders)
                 // Skip if any segment of the path is in the exclude set
                 if (self::isExcluded($path, $excludedSet)) { $excludedHits++; continue; }
                 $found++;

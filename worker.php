@@ -9,6 +9,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/lib/util.php';
 require_once __DIR__ . '/lib/Db.php';
 require_once __DIR__ . '/lib/Indexer.php';
+require_once __DIR__ . '/lib/KeptFiles.php';
 
 ini_set('memory_limit', '512M');
 
@@ -32,6 +33,13 @@ Db::workerHeartbeat('worker started');
 // photo aside on the second death so it cannot stop the queue.
 $recovered = Indexer::recoverFromCrash();
 if ($recovered !== null) log_line($recovered);
+// 1.0.25: kept originals and saved versions move from beside the photos into Originals folders.
+try {
+    $movedKept = KeptFiles::migrate();
+    if ($movedKept !== null) log_line($movedKept);
+} catch (Throwable $e) {
+    log_line('Moving kept originals into Originals folders failed: ' . $e->getMessage());
+}
 
 $idleSleep = 2;
 $lastSettingsLoad = 0;

@@ -19,9 +19,13 @@ require_once __DIR__ . '/Thumb.php';
  * measurements and faces are taken again from the restored file.
  */
 final class Restore {
-    /** Photo $path's kept original, or null. */
+    /** Photo $path's kept original, or null: "Originals\<its name>", or (not moved in yet) the
+     *  old "<name> (original).<ext>" beside it. */
     public static function keptOriginal(string $path): ?string {
         $ext = pathinfo($path, PATHINFO_EXTENSION);
+        $name = pathinfo($path, PATHINFO_FILENAME) . ($ext !== '' ? '.' . $ext : '');
+        $p = pf_originals_dir($path) . '/' . $name;
+        if (!pf_in_originals($path) && is_file($p)) return $p;
         $p = pf_norm_path(dirname($path)) . '/' . pathinfo($path, PATHINFO_FILENAME) . ' (original)' . ($ext !== '' ? '.' . $ext : '');
         return is_file($p) ? $p : null;
     }
@@ -36,16 +40,10 @@ final class Restore {
         return Deblur::SUFFIX[$kind] ?? 'replaced';
     }
 
-    /** "<name> (<label>).<ext>" beside $path, or "(<label> 2)" and so on: never an existing file. */
+    /** "Originals\<name> (<label>).<ext>" (the photo's Originals folder), or "(<label> 2)" and so
+     *  on: never an existing file. */
     private static function versionPath(string $path, string $label): string {
-        $dir = pf_norm_path(dirname($path));
-        $stem = pathinfo($path, PATHINFO_FILENAME);
-        $ext = pathinfo($path, PATHINFO_EXTENSION);
-        for ($n = 1; $n < 1000; $n++) {
-            $p = $dir . '/' . $stem . ($n === 1 ? " ({$label})" : " ({$label} {$n})") . ($ext !== '' ? '.' . $ext : '');
-            if (!file_exists($p)) return $p;
-        }
-        throw new RuntimeException('Too many versions of this photo already.');
+        return pf_free_version_path(pf_originals_dir($path), pathinfo($path, PATHINFO_FILENAME), $label, pathinfo($path, PATHINFO_EXTENSION));
     }
 
     /** Put photo $row's kept original back in its place. Returns the photo's row for the page and
@@ -97,11 +95,15 @@ final class Restore {
     /** Every photo in the gallery with a kept original: [{id, name, original}]. */
     public static function restorable(): array {
         $out = [];
-        $rows = Db::get()->query("SELECT path FROM images WHERE path LIKE '% (original).%'")->fetchAll(PDO::FETCH_COLUMN);
+        $rows = Db::get()->query("SELECT path FROM images WHERE path LIKE '% (original).%' OR path LIKE '%/" . PF_ORIGINALS . "/%'")->fetchAll(PDO::FETCH_COLUMN);
         $photo = Db::get()->prepare('SELECT id, path FROM images WHERE id = :id AND gallery_hidden = 0');
         foreach ($rows as $kept) {
-            $p = preg_replace('/ \(original\)(\.[^.\/]*)$/i', '$1', (string)$kept);
-            if (!is_string($p) || $p === $kept || !is_file((string)$kept)) continue;
+            // Only the kept original ("Originals\<name>", or the old "<name> (original)"), whose
+            // photo is the same name, same extension, in the folder above.
+            $k = pf_kept_info((string)$kept);
+            if (!$k || !$k['original'] || !is_file((string)$kept)) continue;
+            $ext = pathinfo((string)$kept, PATHINFO_EXTENSION);
+            $p = $k['photo_stem'] . ($ext !== '' ? '.' . $ext : '');
             $photo->execute([':id' => pf_path_id($p)]);
             $r = $photo->fetch(PDO::FETCH_ASSOC);
             $photo->closeCursor();

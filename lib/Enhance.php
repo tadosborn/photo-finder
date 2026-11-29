@@ -558,16 +558,12 @@ final class Enhance {
         return in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['jpg', 'jpeg'], true);
     }
 
-    /** "<name> (enhanced).jpg" next to the original, or (enhanced 2), (enhanced 3)... Never an
-     *  existing file. Enhancing a copy again counts on from it rather than nesting the suffix. */
+    /** "Originals\<name> (enhanced).jpg" (the photo's Originals folder), or (enhanced 2),
+     *  (enhanced 3)... Never an existing file. Enhancing a copy again counts on from it rather
+     *  than nesting the suffix. */
     public static function copyPath(string $path): string {
-        $dir = pf_norm_path(dirname($path));
         $stem = (string)preg_replace('/ \(enhanced(?: \d+)?\)$/i', '', pathinfo($path, PATHINFO_FILENAME));
-        for ($n = 1; $n < 1000; $n++) {
-            $cand = $dir . '/' . $stem . ($n === 1 ? ' (enhanced)' : " (enhanced {$n})") . '.jpg';
-            if (!file_exists($cand)) return $cand;
-        }
-        throw new RuntimeException('Too many enhanced copies of this photo already');
+        return pf_free_version_path(pf_originals_dir($path), $stem, 'enhanced', 'jpg');
     }
 
     // ---- Saving ----
@@ -670,8 +666,8 @@ final class Enhance {
 
         $kept = null;
         if ($mode === 'replace') {
-            // The original is kept next to it as "<name> (original).jpg" (Clean up's Kept originals
-            // list deletes them in bulk when the user chooses).
+            // The original is kept in the photo's Originals folder under its own name (Clean up's
+            // "Versions & originals" deletes them in bulk when the user chooses).
             $keptPath = pf_kept_original_path($path);
             if (!@rename($path, $keptPath)) {
                 @unlink($out);

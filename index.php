@@ -884,7 +884,7 @@ $apiKeySet = $settings['api_key'] !== '';
       </div>
 
       <div class="set-pane" role="tabpanel" id="setPane-fixblur" aria-labelledby="setTab-fixblur" hidden>
-        <div class="hint first">Fix blur (in Clean up's Blurry list and in the photo view) makes a sharper version of a blurred photo; Enlarge (in Clean up's Small list and in the photo view) makes a larger one. Every version is saved as a copy next to the original and shown beside it; you can then put the best one in the original's place (the original is kept next to it as "name (original).jpg"; Clean up's "Versions & originals" list deletes them in bulk when you choose). Versions and kept originals stay out of the gallery, so it shows each picture once.</div>
+        <div class="hint first">Fix blur (in Clean up's Blurry list and in the photo view) makes a sharper version of a blurred photo; Enlarge (in Clean up's Small list and in the photo view) makes a larger one. Every version is saved as a copy in an Originals folder inside the photo's folder and shown beside it; you can then put the best one in the original's place (the original is kept in that Originals folder under its own name; Clean up's "Versions & originals" list deletes them in bulk when you choose). Versions and kept originals stay out of the gallery, so it shows each picture once.</div>
         <label>On this PC (free)</label>
         <div class="set-row">
           <span id="fbLocalState" class="hint" style="flex:1; margin:0;">Checking…</span>
@@ -2376,7 +2376,7 @@ function enhSaveState() {
   rb.textContent = enh.armed ? 'Confirm: replace the original' : 'Replace the original';
   hint.classList.toggle('warn', !!enh.armed);
   hint.textContent = none ? 'No changes to save.' : enh.armed
-    ? 'Click the red button within 8 seconds to replace “' + (d ? d.name : '') + '”: the enhanced photo takes its name, date, place, description and people, and the original is kept next to it as “' + (d ? d.name.replace(/(\.[^.]*)?$/, ' (original)$1') : '') + '”.'
+    ? 'Click the red button within 8 seconds to replace “' + (d ? d.name : '') + '”: the enhanced photo takes its name, date, place, description and people, and the original is kept as “Originals\\' + (d ? d.name : '') + '” in the photo\'s folder.'
     : '“Save as a copy” saves “' + (d ? d.copy_name : '') + '” next to the original, with the same date, place, description and people; the original is not changed.';
 }
 function enhArm(on) {
@@ -2504,7 +2504,7 @@ async function enhSave(mode) {
       enh.saving = false;
       enhClose();
       if (at >= 0) openLightbox(at);
-      toast('Replaced “' + res.name + '”. The original is kept as “' + (res.kept ? res.kept.path.split('/').pop() : 'name (original).jpg') + '”.');
+      toast('Replaced “' + res.name + '”. The original is kept in the Originals folder as “' + (res.kept ? res.kept.path.split('/').pop() : res.name) + '”.');
     }
     if (res.stats) setStats(res.stats);
   } catch (e) {
@@ -4468,7 +4468,7 @@ const DB_OP = {
     hint: 'On this PC suits camera shake and motion blur. Cloud AI (Google Gemini) can also help out-of-focus photos, but it redraws the picture, so check faces and text. "Cloud AI on the on-PC result" lets the cloud AI finish what this PC started. Every version is saved next to the original as it finishes; "Replace the original" puts the one you pick in its place and keeps the original next to it as "name (original).jpg".' },
   // Compare: every version the photo has (a batch's, or made one at a time), nothing to start.
   review: { title: 'Compare', local: '', cloud: '', chain: '', verb: '',
-    hint: 'Every version of this photo, each saved as a copy next to the original. Zoom in (2×, 4×) to compare. Pick the best ("Use this") and click "Replace the original" to put it in the original\'s place; the original is kept next to it as "name (original).jpg" (Clean up\'s "Versions & originals" list deletes them in bulk).' },
+    hint: 'Every version of this photo, each saved as a copy in the Originals folder inside the photo\'s folder. Zoom in (2×, 4×) to compare. Pick the best ("Use this") and click "Replace the original" to put it in the original\'s place; the original is kept in that Originals folder under its own name (Clean up\'s "Versions & originals" list deletes them in bulk).' },
   enlarge: { title: 'Enlarge', local: 'up_local', cloud: 'up_cloud', chain: '', verb: 'Enlarging',
     hint: 'On this PC sharpens edges as it enlarges and adds nothing that was not there; busy textures can look a little smooth. Cloud AI (Google Gemini) redraws the photo at 2K with more fine detail, so check faces and text. Zoom in (2×, 4×) to compare. Every version is saved next to the original as it finishes; "Replace the original" puts the one you pick in its place and keeps the original next to it as "name (original).jpg".' },
 };
@@ -4974,7 +4974,7 @@ $('#dbReplaceBtn').addEventListener('click', async () => {
     const smaller = j.width && r.width && r.height && j.width * j.height < r.width * r.height * 0.9
       ? ` Note: this result (${j.width}×${j.height}) is smaller than the original (${r.width}×${r.height}).` : '';
     db.replaceMsg = 'Click the red button within 8 seconds to replace the original with ' + DB_KIND[kind].who
-      + ': this version takes its name, description and place, and the original is kept next to it as “' + cuBase(db.row.path).replace(/(\.[^.]*)?$/, ' (original)$1') + '”'
+      + ': this version takes its name, description and place, and the original is kept as “Originals\\' + cuBase(db.row.path) + '”'
       + (j.saved ? ' (its saved copy, “' + j.saved + '”, goes too, so there is no duplicate; the other versions stay).' : '.') + smaller;
     dbStatus(db.replaceMsg);
     const rb = $('#dbReplaceBtn');
@@ -5328,7 +5328,7 @@ $('#rvReplace').addEventListener('click', async () => {
   if (!rv.armed) {
     rv.armed = true;
     rvFoot();
-    $('#rvSub').textContent = `Click the red button within 8 seconds to replace ${n} ${n === 1 ? 'original' : 'originals'} with the chosen versions: each version takes its photo's name, description and place, and each original is kept next to it as “name (original).jpg” (Clean up's “Versions & originals” list deletes them in bulk when you choose).`;
+    $('#rvSub').textContent = `Click the red button within 8 seconds to replace ${n} ${n === 1 ? 'original' : 'originals'} with the chosen versions: each version takes its photo's name, description and place, and each original is kept in its folder's Originals folder under its own name (Clean up's “Versions & originals” list deletes them in bulk when you choose).`;
     rv.timer = setTimeout(() => { rv.armed = false; rvRender(); }, 8000);
     return;
   }
@@ -5360,7 +5360,7 @@ async function rvApply(all) {
   }
   rv.busy = false;
   if (changed) renderResults(lastResults);
-  toast(`Replaced ${ok} ${ok === 1 ? 'original' : 'originals'}; each original is kept next to its photo as “… (original)”, listed in Clean up's “Versions & originals”.` + (failed.length ? ` ${failed.length} failed: ${failed[0].error}` : ''), failed.length ? 'err' : 'ok', 8000);
+  toast(`Replaced ${ok} ${ok === 1 ? 'original' : 'originals'}; each original is kept in its folder's Originals folder, listed in Clean up's “Versions & originals”.` + (failed.length ? ` ${failed.length} failed: ${failed[0].error}` : ''), failed.length ? 'err' : 'ok', 8000);
   await rvLoad(rv.page);
 }
 $('#rvClear').addEventListener('click', () => { rv.choices.clear(); rvDisarm(); rvRender(); });

@@ -33,9 +33,11 @@ you can search instantly.
   photo, with AI models that run on your PC (free; downloaded once, about 137 MB; Fix blur is best
   on camera shake), or optionally with Google Gemini and your own key (redraws the photo; a few
   cents each), or the two in turn. Batches offer the same three ways under **Run**, and can let AI (Claude) pick each photo's best version and use it automatically (the original is always kept, and a version smaller than the original is never used automatically). Gemini draws at about 2,500 px, so batches leave larger photos out of cloud AI; in **Compare** you can send one you value, and it is drawn at 4K. Every version
-  is saved as a copy next to the original, and **Compare** shows them as large as the window
+  is saved as a copy in an **Originals** folder inside the photo's folder (so the photo folders hold
+  only the photos the gallery shows), and **Compare** shows them as large as the window
   allows (click one to see it alone and flip through them with the arrow keys). You can put the
-  best one in the original's place; the original is kept beside it, and **Restore the original**
+  best one in the original's place; the original is kept in that Originals folder under its own
+  name, and **Restore the original**
   puts it back at any time. A fixed photo is marked in the gallery with what was done to it
   (blur removed, colour corrected, enlarged, on your PC or by cloud AI), and the photo view lists
   each fix with its date and the size before and after. **Show: Fixed photos, with their

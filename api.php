@@ -491,6 +491,8 @@ try {
                 Db::deleteImages($removeIds);
                 require_once __DIR__ . '/lib/Video.php';
                 foreach ($removeIds as $gone) Video::forget($gone);   // a video's poster and playback copy
+                // An Originals folder left empty goes too (rmdir only removes an empty folder).
+                foreach (array_keys($toRecycle) as $gonePath) if (pf_in_originals($gonePath)) @rmdir(dirname($gonePath));
             }
 
             $versionsGone = count(array_filter($removeIds, static fn($id) => isset($versionIds[$id])));
@@ -508,13 +510,14 @@ try {
             $in = pf_input_json();
             $names = [];
             $n = 0;
-            $originals = 0;   // of them, kept originals ("<name> (original).jpg")
+            $originals = 0;   // of them, kept originals (Originals\<name>, or the old "<name> (original).jpg")
             foreach (array_slice(is_array($in['ids'] ?? null) ? $in['ids'] : [], 0, 5000) as $raw) {
                 $id = preg_replace('/[^a-f0-9]/i', '', (string)$raw);
                 if ($id === '') continue;
                 foreach (Db::versionsOf($id) as $v) {
                     $n++;
-                    if (preg_match('/ \(original(?: \d+)?\)(\.[^.\/]*)?$/i', $v['path'])) $originals++;
+                    $k = pf_kept_info($v['path']);
+                    if (($k && $k['original']) || preg_match('/ \(original(?: \d+)?\)(\.[^.\/]*)?$/i', $v['path'])) $originals++;
                     if (count($names) < 8) $names[] = basename($v['path']);
                 }
             }
@@ -538,7 +541,7 @@ try {
                    'taken' => !empty($row['taken_at']) ? str_replace('T', ' ', (string)$row['taken_at']) : null]
                 : [];
             pf_json($video + Exif::details((string)$row['path']) + ['alt' => isset($row['gps_alt']) && $row['gps_alt'] !== null ? (float)$row['gps_alt'] : null,
-                'kept_original' => $kept !== null ? basename($kept) : null, 'fixes' => Fixes::decode($row['fixes'] ?? null)]);
+                'kept_original' => $kept !== null ? (pf_in_originals($kept) ? PF_ORIGINALS . '\\' : '') . basename($kept) : null, 'fixes' => Fixes::decode($row['fixes'] ?? null)]);
         }
         // ---- Videos (lib/Video.php) ----
         case 'video_play': {
@@ -913,7 +916,7 @@ try {
                 case 'deblur_status':
                     require_once __DIR__ . '/lib/Restore.php';
                     $kept = Restore::keptOriginal((string)$row['path']);
-                    pf_json(Deblur::status($id) + ['kept_original' => $kept !== null ? basename($kept) : null,
+                    pf_json(Deblur::status($id) + ['kept_original' => $kept !== null ? (pf_in_originals($kept) ? PF_ORIGINALS . '\\' : '') . basename($kept) : null,
                         'kept_original_id' => $kept !== null ? pf_path_id($kept) : null, 'fixes' => Fixes::decode($row['fixes'] ?? null)]);
                 case 'deblur_image': {
                     // The job's own picture, or the copy it saved (next to the photo, so inside the folders too).

@@ -522,9 +522,9 @@ final class Cleanup {
         }
     }
 
-    /** Everything the gallery leaves out: originals kept by "Replace the original" ("<name>
-     *  (original).jpg") and the versions Fix blur / Enlarge / batches saved, newest first. Each
-     *  names the photo it belongs to (same folder, its name without the suffix) when indexed. */
+    /** Everything the gallery leaves out: originals kept by "Replace the original" and the
+     *  versions Fix blur / Enlarge / batches saved (in the photo's Originals folder, or beside it
+     *  from before 1.0.25), newest first. Each names the photo it belongs to when indexed. */
     public static function keptOriginals(): array {
         $rows = Db::get()->query(
             'SELECT ' . self::ROW_COLS . " FROM images
@@ -537,12 +537,21 @@ final class Cleanup {
         foreach ($rows as $r) {
             $r = self::rowOut($r);
             $p = (string)$r['path'];
-            $r['kept_original'] = (bool)preg_match('/ \(original(?: \d+)?\)(\.[^.\/]*)?$/i', $p);
-            // The photo it belongs to: the name with its last " (...)" suffix taken off, any extension.
-            $stem = (string)preg_replace('/ \([^()]*\)(\.[^.\/]*)?$/', '', $p);
-            $byStem->execute([':p' => str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $stem) . '.%']);
-            $n = $byStem->fetch(PDO::FETCH_ASSOC) ?: null;
-            $byStem->closeCursor();
+            // In the photo's Originals folder (or, from before 1.0.25, beside it): the kept original
+            // ("Originals\<name>", "(original 2)"...) or a saved version.
+            $k = pf_kept_info($p);
+            $r['kept_original'] = ($k && $k['original']) || (bool)preg_match('/ \(original(?: \d+)?\)(\.[^.\/]*)?$/i', $p);
+            // The photo it belongs to: the name with its " (...)" suffixes taken off, last first,
+            // until one is a photo in the gallery ("X (deblurred) (enlarged)" belongs to X), any extension.
+            $stem = $k ? (string)$k['photo_stem'] : (string)preg_replace('/ \([^()]*\)(\.[^.\/]*)?$/', '', $p);
+            while (true) {
+                $byStem->execute([':p' => str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $stem) . '.%']);
+                $n = $byStem->fetch(PDO::FETCH_ASSOC) ?: null;
+                $byStem->closeCursor();
+                $shorter = (string)preg_replace('/ \([^()]*\)$/', '', $stem);
+                if ($n || $shorter === $stem) break;
+                $stem = $shorter;
+            }
             $r['replaced_by'] = $n ? ['id' => (string)$n['id'], 'name' => basename((string)$n['path']), 'width' => (int)$n['width'], 'height' => (int)$n['height']] : null;
             $out[] = $r;
         }

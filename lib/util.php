@@ -92,17 +92,66 @@ function pf_image_size(string $path): ?array {
     return $o >= 5 && $o <= 8 ? [(int)$i[1], (int)$i[0]] : [(int)$i[0], (int)$i[1]];
 }
 
-/** Where "Replace the original" keeps the original: "<name> (original).<ext>" next to it, or
- *  "(original 2)" and so on, never an existing file. Clean up lists these for deleting in bulk. */
-function pf_kept_original_path(string $path): string {
+/** The folder Photo Finder keeps a photo's original and saved versions in (since 1.0.25): one
+ *  named "Originals" inside the photo's own folder, so the photo folders hold only the photos the
+ *  gallery shows. Before, they sat next to the photo ("<name> (original).jpg"); the code below still
+ *  finds those, and the worker moves them in (KeptFiles::migrate). */
+const PF_ORIGINALS = 'Originals';
+
+/** The Originals folder for $path: inside its folder, or its own folder when it is already one. */
+function pf_originals_dir(string $path): string {
     $dir = pf_norm_path(dirname($path));
+    return strcasecmp(basename($dir), PF_ORIGINALS) === 0 ? $dir : $dir . '/' . PF_ORIGINALS;
+}
+
+/** Is $path a file in an Originals folder (one Photo Finder keeps)? */
+function pf_in_originals(string $path): bool {
+    return strcasecmp(basename(pf_norm_path(dirname($path))), PF_ORIGINALS) === 0;
+}
+
+/** A free "<stem> (<label>).<ext>" in $dir, or "(<label> 2)" and so on; the folder is made. */
+function pf_free_version_path(string $dir, string $stem, string $label, string $ext): string {
+    if (!is_dir($dir)) @mkdir($dir, 0777, true);
+    for ($n = 1; $n < 1000; $n++) {
+        $cand = $dir . '/' . $stem . ($n === 1 ? " ({$label})" : " ({$label} {$n})") . ($ext !== '' ? '.' . $ext : '');
+        if (!file_exists($cand)) return $cand;
+    }
+    throw new RuntimeException('Too many versions of this photo already.');
+}
+
+/** Where "Replace the original" keeps the original: "Originals\<its own name>", or "<name>
+ *  (original 2)" and so on when an earlier replacement already keeps one there (the earlier fix's
+ *  result), never an existing file. Clean up lists these for deleting in bulk. */
+function pf_kept_original_path(string $path): string {
+    $dir = pf_originals_dir($path);
     $stem = pathinfo($path, PATHINFO_FILENAME);
     $ext = pathinfo($path, PATHINFO_EXTENSION);
-    for ($n = 1; $n < 1000; $n++) {
-        $cand = $dir . '/' . $stem . ($n === 1 ? ' (original)' : " (original {$n})") . ($ext !== '' ? '.' . $ext : '');
+    if (!is_dir($dir)) @mkdir($dir, 0777, true);
+    $cand = $dir . '/' . $stem . ($ext !== '' ? '.' . $ext : '');
+    if (!file_exists($cand)) return $cand;
+    for ($n = 2; $n < 1000; $n++) {
+        $cand = $dir . '/' . $stem . " (original {$n})" . ($ext !== '' ? '.' . $ext : '');
         if (!file_exists($cand)) return $cand;
     }
     throw new RuntimeException('Too many kept originals of this photo already.');
+}
+
+/** A file Photo Finder keeps for a photo (an original or a version), in either layout:
+ *  ['photo_stem' => the photo's path without extension, 'original' => is it the kept original
+ *  ("Originals\<name>" or the old "<name> (original)"; not a later "(original 2)")], or null when
+ *  it does not look like one. A version's stem is its name with its LAST " (...)" taken off;
+ *  callers that need the photo itself walk further (Db::versionsOf). */
+function pf_kept_info(string $path): ?array {
+    $p = pf_norm_path($path);
+    $name = pathinfo($p, PATHINFO_FILENAME);
+    if (pf_in_originals($p)) {
+        $home = pf_norm_path(dirname(dirname($p)));
+        if (preg_match('/^(.*) \([^()]*\)$/', $name, $m)) return ['photo_stem' => $home . '/' . $m[1], 'original' => false];
+        return ['photo_stem' => $home . '/' . $name, 'original' => true];
+    }
+    if (preg_match('/^(.*) \(original\)$/i', $name, $m)) return ['photo_stem' => pf_norm_path(dirname($p)) . '/' . $m[1], 'original' => true];
+    if (preg_match('/^(.*) \([^()]*\)$/', $name, $m)) return ['photo_stem' => pf_norm_path(dirname($p)) . '/' . $m[1], 'original' => false];
+    return null;
 }
 
 function pf_is_image_file(string $path): bool {

@@ -310,6 +310,31 @@ final class Db {
         return '';
     }
 
+    /** A file Photo Finder keeps was moved to $newPath: its row (and so its description, fixes and
+     *  measurements), its search entry and any faces follow it under its new id. Returns the new
+     *  id. Throws (changing nothing) if a row for $newPath already exists. */
+    public static function movePath(string $oldId, string $newPath): string {
+        $newPath = pf_norm_path($newPath);
+        $newId = pf_path_id($newPath);
+        $pdo = self::get();
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('UPDATE images SET id = :n, path = :p WHERE id = :o')->execute([':n' => $newId, ':p' => $newPath, ':o' => $oldId]);
+            $pdo->prepare('DELETE FROM images_fts WHERE id = :o')->execute([':o' => $oldId]);
+            $pdo->prepare(
+                "INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename)
+                 SELECT id, COALESCE(description,''), COALESCE(tags,''), COALESCE(text_in_image,''), COALESCE(faces,''), :fn
+                 FROM images WHERE id = :n AND status = 'ok'"
+            )->execute([':n' => $newId, ':fn' => self::filenameTokens($newPath)]);
+            $pdo->prepare('UPDATE face SET image_id = :n WHERE image_id = :o')->execute([':n' => $newId, ':o' => $oldId]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+        return $newId;
+    }
+
     public static function setVideoInfo(string $id, ?float $duration, string $codec): void {
         self::get()->prepare("UPDATE images SET media = 'video', duration = :d, vcodec = :c WHERE id = :id")
             ->execute([':d' => $duration, ':c' => $codec, ':id' => $id]);
@@ -716,13 +741,24 @@ final class Db {
         $pdo = self::get();
         $stem = (string)preg_replace('/\.[^.\/]*$/', '', (string)$row['path']);
         $like = static fn(string $s): string => str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $s);
-        $cand = $pdo->prepare("SELECT id, path FROM images WHERE gallery_hidden = 1 AND id <> :id AND path LIKE :p ESCAPE '\\'");
-        $cand->execute([':id' => $id, ':p' => $like($stem) . ' (%']);
+        // Its versions and kept original: in its Originals folder ("Originals\<name>",
+        // "Originals\<name> (...)"), or from before 1.0.25 beside it ("<name> (...)").
+        $inOrig = pf_originals_dir((string)$row['path']) . '/' . basename($stem);
+        $cand = $pdo->prepare("SELECT id, path FROM images WHERE gallery_hidden = 1 AND id <> :id
+                                AND (path LIKE :p ESCAPE '\\' OR path LIKE :o ESCAPE '\\' OR path LIKE :k ESCAPE '\\')");
+        $cand->execute([':id' => $id, ':p' => $like($stem) . ' (%', ':o' => $like($inOrig) . ' (%', ':k' => $like($inOrig) . '.%']);
         $rows = $cand->fetchAll(PDO::FETCH_ASSOC);
         $visible = $pdo->prepare("SELECT 1 FROM images WHERE gallery_hidden = 0 AND path LIKE :p ESCAPE '\\' LIMIT 1");
         $out = [];
         foreach ($rows as $c) {
-            $t = (string)$c['path'];
+            // A file in the Originals folder is matched as if it sat beside the photo.
+            $t = pf_in_originals((string)$c['path'])
+                ? pf_norm_path(dirname(dirname((string)$c['path']))) . '/' . basename((string)$c['path'])
+                : (string)$c['path'];
+            if (strcasecmp((string)preg_replace('/\.[^.\/]*$/', '', $t), $stem) === 0) {   // the kept original, under the photo's own name
+                $out[] = ['id' => (string)$c['id'], 'path' => (string)$c['path']];
+                continue;
+            }
             while (true) {
                 $u = preg_replace('/ \([^()]*\)(\.[^.\/]*)?$/', '', $t);   // take off the last " (...)"
                 if (!is_string($u) || $u === $t) break;
