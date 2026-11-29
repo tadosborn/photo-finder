@@ -69,6 +69,8 @@ $apiKeySet = $settings['api_key'] !== '';
   /* A photo a fix replaced (lib/Fixes.php): a mark on its picture, and what was done under it. */
   .card .imgwrap { position: relative; }
   .card .fix-mark { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,0.85); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; pointer-events: none; }
+  /* Details off (the gallery switch): the photos only. */
+  .grid.no-details .card .meta { display: none; }
   .card .fixes { color: var(--accent); font-size: 12px; line-height: 1.35; margin-top: 6px; max-height: 2.7em; overflow: hidden; }
   .lb-details .lb-fix { color: var(--text); }
   .card mark { background: rgba(91, 141, 239, 0.35); color: #fff; padding: 0 2px; border-radius: 3px; }
@@ -698,6 +700,10 @@ $apiKeySet = $settings['api_key'] !== '';
       <button type="button" data-media="photo" aria-pressed="false" title="Show only photos">Photos</button>
       <button type="button" data-media="video" aria-pressed="false" title="Show only videos">▶ Videos</button>
     </span>
+    <span class="media-switch" id="detailsSwitch" role="group" aria-label="Descriptions and photo details under each photo">
+      <button type="button" data-details="1" aria-pressed="true" title="Show each photo's description and details under it">Details on</button>
+      <button type="button" data-details="0" aria-pressed="false" title="Show the photos only">Off</button>
+    </span>
     <select id="recentSel" title="Only what Photo Finder recently added, described, edited, rotated or replaced with a fix">
       <option value="0">All</option>
       <option value="1">Updated in the last day</option>
@@ -996,6 +1002,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <button class="lb-fix-btn" id="lbFixBtn" type="button" title="Make a sharper copy of a blurred photo with AI">Fix blur</button>
     <button class="lb-enh-btn" id="lbEnhBtn" type="button" title="Fix colour, brightness and contrast; sharpen slightly soft photos">✨ Enhance</button>
     <button class="lb-faces-btn" id="lbFacesBtn" type="button" aria-pressed="false" title="Show who is in this photo, and name the faces (F)">👤 Faces</button>
+    <button class="lb-faces-btn" id="lbInfoBtn" type="button" aria-pressed="true" title="Show or hide the description and photo details (I)">ℹ Info</button>
     <button class="lb-share-btn" id="lbShareBtn" type="button" title="Share this photo: email, nearby devices and other apps, copy or download (S)">Share</button>
     <button class="lb-del-btn" id="lbDelBtn" type="button" title="Move this photo, with its saved versions and kept original, to the Recycle Bin (Del)">🗑 Delete</button>
     <button class="lb-edit-btn" id="lbEditBtn" type="button" title="Edit metadata (E)">✎ Edit</button>
@@ -1958,8 +1965,9 @@ function lbStopVideo() {
 function lbFitVideo() {
   const v = $('#lbVideo');
   if (v.hidden) return;
-  const metaTop = document.querySelector('#lightbox .lb-meta').getBoundingClientRect().top;
-  v.style.height = Math.max(160, Math.floor(metaTop - v.getBoundingClientRect().top - 8)) + 'px';
+  // Above the description and details; with Info off, down to the bottom of the window.
+  const bottom = $('#lightbox').classList.contains('no-meta') ? window.innerHeight : document.querySelector('#lightbox .lb-meta').getBoundingClientRect().top;
+  v.style.height = Math.max(160, Math.floor(bottom - v.getBoundingClientRect().top - 8)) + 'px';
 }
 new ResizeObserver(lbFitVideo).observe(document.querySelector('#lightbox .lb-meta'));
 window.addEventListener('resize', lbFitVideo);
@@ -2281,7 +2289,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'ArrowLeft') { e.preventDefault(); navLightbox(-1); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); navLightbox(1); }
-  else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); $('#lightbox').classList.toggle('no-meta'); }
+  else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); lbSetInfo($('#lightbox').classList.contains('no-meta')); }
   else if (e.key === 'e' || e.key === 'E') { e.preventDefault(); openEditor(); }
   else if (e.key === ' ' && isVideoRow(lastResults[lbIndex])) {
     // Space plays and pauses a video (the browser does this only while its controls have focus).
@@ -2656,6 +2664,25 @@ function setMedia(m) {
   doSearch();
 }
 document.querySelectorAll('#mediaSwitch button').forEach(b => b.addEventListener('click', () => setMedia(b.dataset.media)));
+// Details on / off: each photo's description, fixes and file path under it, or the photos only.
+// Kept, like the order and grouping.
+function setDetails(on) {
+  $('#results').classList.toggle('no-details', !on);
+  document.querySelectorAll('#detailsSwitch button').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.details === '1') === on)));
+  localStorage.setItem('pf.details', on ? '1' : '0');
+}
+document.querySelectorAll('#detailsSwitch button').forEach(b => b.addEventListener('click', () => setDetails(b.dataset.details === '1')));
+setDetails(localStorage.getItem('pf.details') !== '0');
+// The photo view's Info button (and the I key): the description and photo details over the
+// photo, or the photo alone. Kept for the next photo and the next visit.
+function lbSetInfo(on) {
+  $('#lightbox').classList.toggle('no-meta', !on);
+  $('#lbInfoBtn').setAttribute('aria-pressed', String(on));
+  localStorage.setItem('pf.lbInfo', on ? '1' : '0');
+  lbFitVideo();
+}
+$('#lbInfoBtn').addEventListener('click', () => lbSetInfo($('#lightbox').classList.contains('no-meta')));
+lbSetInfo(localStorage.getItem('pf.lbInfo') !== '0');
 $('#pill-videos').addEventListener('click', () => setMedia(view.media === 'video' ? '' : 'video'));
 $('#pill-videos').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMedia(view.media === 'video' ? '' : 'video'); } });
 $('#recentSel').addEventListener('change', () => {

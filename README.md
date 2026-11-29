@@ -68,6 +68,9 @@ you can search instantly.
   shows a box around each face to name it. Merging two names for one person ("Tad" into "Tad
   Osborn"), or renaming someone, keeps the old name as theirs: searching it still finds them, and
   photos whose own metadata says it are theirs.
+- **Details on / off.** The switch above the gallery shows each photo's description and file
+  path under it, or the photos only; the photo view's **Info** button (or the I key) does the
+  same for the description and details over a photo. Both are remembered.
 - **Recently updated.** Show only the photos added, described, edited, rotated or fixed in the
   last day, 7 days or 30 days, newest change first.
 - **One picture, one place.** The gallery shows each photo once: the versions Fix blur, Enlarge
