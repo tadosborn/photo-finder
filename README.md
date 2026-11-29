@@ -29,7 +29,8 @@ you can search instantly.
 - **Clean up.** Finds blurry, badly exposed, duplicate and small photos for you to review; the
   ones you pick go to the Recycle Bin, or can be fixed in a batch on your PC (remove blur,
   correct colour, enlarge: each fix, and all of them together, saved as copies and reviewed side
-  by side on one page). **Queue** shows what is in progress.
+  by side on one page). Duplicates include videos that are exact copies of each other (the same
+  file in two folders). **Queue** shows what is in progress.
 - **Fix blur and Enlarge.** Makes a sharper version of a blurred photo, or a larger one of a small
   photo, with AI models that run on your PC (free; downloaded once, about 137 MB; Fix blur is best
   on camera shake), or optionally with Google Gemini and your own key (redraws the photo; a few

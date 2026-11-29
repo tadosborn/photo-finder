@@ -4177,6 +4177,7 @@ function cuCard(r, kind, pageItems, idx) {
     chips.appendChild(cuChip('Small: ' + (r.width * r.height / 1e6).toFixed(r.width * r.height < 1e6 ? 2 : 1) + ' megapixels'));
   } else {
     chips.appendChild(cuChip(CU_REL[r.relation] || r.relation, r.best ? 'best' : ''));
+    if (r.media === 'video') chips.appendChild(cuChip('▶ Video' + (r.duration ? ', ' + fmtDuration(r.duration) : '')));
     if (r.cleanup_keep) chips.appendChild(cuChip('Kept', 'kept'));
   }
 
@@ -4245,10 +4246,11 @@ function cuRender() {
       const head = document.createElement('div');
       head.className = 'cu-group-head';
       const title = document.createElement('strong');
-      title.textContent = { exact: 'Exact copies', copies: 'Copies of the same photo', similar: 'Similar shots' }[g.kind] || 'Duplicates';
+      const isVid = g.members[0].media === 'video';
+      title.textContent = isVid ? 'Exact copies of a video' : { exact: 'Exact copies', copies: 'Copies of the same photo', similar: 'Similar shots' }[g.kind] || 'Duplicates';
       const muted = document.createElement('span');
       muted.className = 'muted';
-      muted.textContent = cuPlural(g.members.length, 'photo') + ' · best copy: ' + cuBase(g.members[0].path);
+      muted.textContent = cuPlural(g.members.length, isVid ? 'video' : 'photo') + ' · best copy: ' + cuBase(g.members[0].path);
       head.append(title, muted);
       const grid = document.createElement('div');
       grid.className = 'cu-grid';

@@ -663,6 +663,22 @@ final class Cleanup {
             $rels = array_count_values(array_column(array_slice($items, 1), 'relation'));
             $out[] = ['members' => $items, 'kind' => isset($rels['similar']) ? 'similar' : (count($rels) === 1 && isset($rels['exact']) ? 'exact' : 'copies')];
         }
+        // Videos: exact copies only (they have no picture hash), found by their contents.
+        foreach (self::videoCopies() as $members) {
+            usort($members, fn($a, $b) => self::betterCopy($a, $b));
+            $items = [];
+            $open = 0;
+            foreach ($members as $pos => $r) {
+                $r['best'] = $pos === 0;
+                $r['dist'] = 0;
+                $r['relation'] = $pos === 0 ? 'best' : 'exact';
+                if ($pos > 0 && !$r['cleanup_keep']) $open++;
+                $items[] = $r;
+            }
+            if ($open === 0) continue;
+            $extra += $open;
+            $out[] = ['members' => $items, 'kind' => 'exact'];
+        }
         // Exact copies first, then other copies, then similar shots; biggest groups first.
         $rank = ['exact' => 0, 'copies' => 1, 'similar' => 2];
         usort($out, function ($a, $b) use ($rank) {
@@ -670,6 +686,46 @@ final class Cleanup {
                <=> [$rank[$b['kind']], -count($b['members']), (string)$b['members'][0]['path']];
         });
         return ['groups' => $out, 'extra_copies' => $extra, 'max_dist' => $maxDist];
+    }
+
+    /** Groups of videos that are exact copies of each other: the same size, then the same
+     *  contents (SHA-1 of the whole file, kept in content_sha1 until the file changes). Only
+     *  videos sharing a size are read at all, and a file only in the cloud (an OneDrive
+     *  placeholder) is never opened, since reading it would download it; when Windows cannot say
+     *  which those are, no video is opened. Rows as ROW_COLS gives them, with media and duration. */
+    public static function videoCopies(): array {
+        $pdo = Db::get();
+        $rows = $pdo->query('SELECT ' . self::ROW_COLS . ", media, duration, content_sha1, content_sha1_key FROM images
+             WHERE status = 'ok' AND media = 'video' AND gallery_hidden = 0 AND size > 0 ORDER BY rowid")->fetchAll(PDO::FETCH_ASSOC);
+        $bySize = [];
+        foreach ($rows as $r) $bySize[(int)$r['size']][] = $r;
+        $cand = [];
+        foreach ($bySize as $same) if (count($same) > 1) array_push($cand, ...$same);
+        if (!$cand) return [];
+        try {
+            require_once __DIR__ . '/Consolidate.php';
+            $st = Consolidate::statFiles(array_column($cand, 'path'));
+        } catch (Throwable) {
+            return [];
+        }
+        $save = $pdo->prepare('UPDATE images SET content_sha1 = :h, content_sha1_key = :k WHERE id = :id');
+        $byHash = [];
+        foreach ($cand as $i => $r) {
+            $s = $st[$i] ?? null;
+            if (!$s || !$s['exists'] || ($s['attrs'] & Consolidate::CLOUD_MASK) || $s['size'] !== (int)$r['size']) continue;
+            $key = $s['size'] . '|' . $s['mtime'];
+            $h = $r['content_sha1_key'] === $key ? (string)$r['content_sha1'] : '';
+            if ($h === '') {
+                $h = (string)@sha1_file((string)$r['path']);
+                if ($h === '') continue;
+                $save->execute([':h' => $h, ':k' => $key, ':id' => $r['id']]);
+            }
+            unset($r['content_sha1'], $r['content_sha1_key']);
+            $r = self::rowOut($r);
+            $r['duration'] = $r['duration'] === null ? null : (float)$r['duration'];
+            $byHash[$r['size'] . ':' . $h][] = $r;
+        }
+        return array_values(array_filter($byHash, static fn($g) => count($g) > 1));
     }
 
     /** How a group member relates to the group's best copy. */
@@ -698,7 +754,8 @@ final class Cleanup {
     }
 
     /** Sort comparator: the better copy first. Most pixels, then the larger file, then the
-     *  earlier date (capture date, else file date), then the shorter path. */
+     *  earlier date (capture date, else file date), then the one in a folder named for its year
+     *  (a 2021 video in "2021 and misplaced" rather than in "2022"), then the shorter path. */
     private static function betterCopy(array $a, array $b): int {
         $pa = (int)$a['width'] * (int)$a['height'];
         $pb = (int)$b['width'] * (int)$b['height'];
@@ -706,7 +763,16 @@ final class Cleanup {
         if ((int)$a['size'] !== (int)$b['size']) return (int)$b['size'] <=> (int)$a['size'];
         $da = self::dateKey($a); $db = self::dateKey($b);
         if ($da !== $db) return strcmp($da, $db);
+        $ya = self::inYearFolder($a, $da); $yb = self::inYearFolder($b, $db);
+        if ($ya !== $yb) return $yb <=> $ya;
         return [strlen((string)$a['path']), (string)$a['path']] <=> [strlen((string)$b['path']), (string)$b['path']];
+    }
+
+    /** Whether $r's folder name has its year in it as a whole number ("2021", "2021 and misplaced"). */
+    private static function inYearFolder(array $r, string $date): bool {
+        $y = substr($date, 0, 4);
+        if (!preg_match('/^(19|20)\d\d$/', $y)) return false;
+        return (bool)preg_match('/(?<!\d)' . $y . '(?!\d)/', basename(dirname(str_replace('\\', '/', (string)$r['path']))));
     }
 
     private static function dateKey(array $r): string {

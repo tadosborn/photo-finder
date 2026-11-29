@@ -202,7 +202,9 @@ final class Db {
         if (!in_array('media', $colNames, true)) {
             $pdo->exec("ALTER TABLE images ADD COLUMN media TEXT NOT NULL DEFAULT 'photo'");
         }
-        foreach (['duration' => 'REAL', 'vcodec' => 'TEXT'] as $col => $type) {
+        // content_sha1: Clean up's exact-copy videos, the SHA-1 of the whole file, taken at
+        // content_sha1_key "size|mtime" (taken again when the file changes).
+        foreach (['duration' => 'REAL', 'vcodec' => 'TEXT', 'content_sha1' => 'TEXT', 'content_sha1_key' => 'TEXT'] as $col => $type) {
             if (!in_array($col, $colNames, true)) $pdo->exec("ALTER TABLE images ADD COLUMN {$col} {$type}");
         }
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_images_media ON images(media)');

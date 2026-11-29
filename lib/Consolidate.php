@@ -1781,8 +1781,9 @@ final class Consolidate {
         return [$done, $listings];
     }
 
-    /** Attributes, size, times and in-use state of files, right before they are moved. */
-    private static function statFiles(array $paths): array {
+    /** Attributes, size, times and in-use state of files, right before they are moved (and for
+     *  Clean up's exact-copy videos: which are only in the cloud). Keyed by $paths' order. */
+    public static function statFiles(array $paths): array {
         $raw = self::helper('stat', implode("\n", array_map([self::class, 'win'], $paths)));
         $out = [];
         foreach (explode("\n", $raw) as $line) {
