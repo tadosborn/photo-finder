@@ -88,6 +88,17 @@ $apiKeySet = $settings['api_key'] !== '';
   .group-head label { display: flex; align-items: center; gap: 10px; margin: 0; cursor: pointer; font: inherit; color: inherit; }
   .group-head .group-sel { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
   .viewbar .viewbar-sel { display: flex; align-items: center; gap: 6px; }
+  /* Photos / Videos switch: one segmented control; the chosen one is the primary blue (white 4.7:1). */
+  .media-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .media-switch[hidden] { display: none; }
+  .media-switch button { border: 0; border-radius: 0; padding: 5px 12px; font-size: 13px; background: var(--panel2); color: var(--text); }
+  .media-switch button + button { border-left: 1px solid var(--line); }
+  .media-switch button[aria-pressed="true"] { background: var(--primary-bg); color: #fff; font-weight: 600; }
+  .media-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* A video in the grid: a round play button in the middle, its length in the corner. */
+  .card .vid-play { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(0,0,0,0.6); border: 2px solid #fff; pointer-events: none; }
+  .card .vid-play::after { content: ''; position: absolute; left: 20px; top: 15px; border-style: solid; border-width: 11px 0 11px 18px; border-color: transparent transparent transparent #fff; }
+  .card .imgwrap:hover .vid-play { background: rgba(0,0,0,0.8); }
   .more-wrap { text-align: center; padding: 22px 0 8px; }
   dialog.settings { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 0; max-width: 780px; width: 94%; }
   /* Settings: tabs, each sized to fit without scrolling; the body keeps one height so the
@@ -636,10 +647,11 @@ $apiKeySet = $settings['api_key'] !== '';
 <header>
   <h1>Photo Finder<span class="version-tag">v<?= htmlspecialchars(PF_VERSION) ?></span></h1>
   <div class="search">
-    <input id="q" type="text" placeholder="Search your photos — e.g. dog at beach, blue car, christmas tree, document with signature">
+    <input id="q" type="text" placeholder="Search your photos and videos — e.g. dog at beach, blue car, christmas tree, birthday cake">
     <button class="primary" id="searchBtn">Search</button>
   </div>
   <span class="pill" id="pill-total">Total <span class="num">–</span></span>
+  <span class="pill clickable" id="pill-videos" role="button" tabindex="0" title="Show only your videos" hidden>▶ Videos <span class="num">–</span></span>
   <span class="pill ok" id="pill-indexed">Indexed <span class="num">–</span></span>
   <span class="pill warn clickable" id="pill-pending" title="Click to review photos waiting to be indexed">Pending <span class="num">–</span></span>
   <span class="pill err clickable" id="pill-errors" title="Click to review, retry or acknowledge errors">Errors <span class="num">–</span></span>
@@ -676,8 +688,13 @@ $apiKeySet = $settings['api_key'] !== '';
 <main>
   <div class="viewbar" id="viewbar">
     <label for="recentSel">Show</label>
-    <select id="recentSel" title="Photos Photo Finder recently added, described, edited, rotated or replaced with a fix">
-      <option value="0">All photos</option>
+    <span class="media-switch" id="mediaSwitch" role="group" aria-label="Photos or videos">
+      <button type="button" data-media="" aria-pressed="true" title="Show photos and videos">Photos and videos</button>
+      <button type="button" data-media="photo" aria-pressed="false" title="Show only photos">Photos</button>
+      <button type="button" data-media="video" aria-pressed="false" title="Show only videos">▶ Videos</button>
+    </span>
+    <select id="recentSel" title="Only what Photo Finder recently added, described, edited, rotated or replaced with a fix">
+      <option value="0">All</option>
       <option value="1">Updated in the last day</option>
       <option value="7">Updated in the last 7 days</option>
       <option value="30">Updated in the last 30 days</option>
@@ -687,8 +704,6 @@ $apiKeySet = $settings['api_key'] !== '';
       <option value="fixed:enlarge">Fixed: enlarged</option>
       <option value="fixed:cloud">Fixed: redrawn by cloud AI</option>
       <option value="fixed:smaller">Fixed: now smaller than the original</option>
-      <option value="videos">Videos only</option>
-      <option value="photos">Photos only (no videos)</option>
     </select>
     <span class="viewbar-gap"></span>
     <label for="sortSel">Order</label>
@@ -1493,6 +1508,12 @@ function setStats(s) {
     $('#pill-geo .num').textContent = s.with_location;
     $('#pill-geo').title = `${s.with_location} have GPS, ${s.with_date} have capture date (of ${s.total} total)`;
   }
+  if ('videos' in s) {
+    // Videos: the count in the header, and the Photos / Videos switch, once there are any.
+    $('#pill-videos .num').textContent = s.videos;
+    $('#pill-videos').hidden = !s.videos;
+    $('#mediaSwitch').hidden = !s.videos && !view.media;
+  }
 }
 
 async function refreshStats() {
@@ -1514,12 +1535,17 @@ function renderResults(rows) {
     updateSelBar();
     empty.style.display = 'block';
     const within = view.days === 1 ? 'the last day' : 'the last ' + view.days + ' days';
+    const kind = view.media === 'video' ? 'videos' : 'photos';
     empty.textContent = view.only === 'fixed'
-      ? 'No photo here has been replaced by a fix (or every original was put back). Choose "All photos" under Show to see every photo.'
+      ? (view.media === 'video' ? 'Videos are not fixed. Choose "Photos and videos" or "Photos" to see the fixed photos.' : 'No photo here has been replaced by a fix (or every original was put back). Choose "All" under Show to see every photo.')
       : view.only
-      ? 'No fixed photo here had this kind of fix. (For photos fixed before Photo Finder 1.0.20, which fixes were used was not always recorded.) Choose "All photos" under Show to see every photo.'
+      ? (view.media === 'video' ? 'Videos are not fixed. Choose "Photos and videos" or "Photos" to see the fixed photos.' : 'No fixed photo here had this kind of fix. (For photos fixed before Photo Finder 1.0.20, which fixes were used was not always recorded.) Choose "All" under Show to see every photo.')
       : view.days
-      ? ($('#q').value ? 'No matches were updated in ' + within + '.' : 'No photos were updated in ' + within + '.') + ' Choose "All photos" under Show to see every photo.'
+      ? ($('#q').value ? 'No matches were updated in ' + within + '.' : 'No ' + kind + ' were updated in ' + within + '.') + ' Choose "All" under Show to see every one.'
+      : view.media === 'video'
+      ? ($('#q').value ? 'No videos match. Choose "Photos and videos" to search your photos too.' : 'No videos in your photo folders yet. Videos are added with your photos when "Include videos" is on in Settings.')
+      : view.media === 'photo' && $('#q').value
+      ? 'No photos match. Choose "Photos and videos" to search your videos too.'
       : $('#q').value
       ? 'No matches. Try different words, or make sure indexing has run.'
       : 'No photos indexed yet. Open Settings → add a folder → click Scan → click Start indexing.';
@@ -1578,10 +1604,12 @@ function renderResults(rows) {
       card.querySelector('.imgwrap').addEventListener('click', () => openLightbox(idx));
     }
     if (row.media === 'video') {
-      const b = document.createElement('span');
+      const w = card.querySelector('.imgwrap'), p = document.createElement('span'), b = document.createElement('span');
+      p.className = 'vid-play';
       b.className = 'vid-badge';
       b.textContent = '▶ ' + (fmtDuration(row.duration) || 'video');
-      card.querySelector('.imgwrap').appendChild(b);
+      w.title = 'Play this video';
+      w.append(p, b);
     }
     const fx = fixList(row);
     if (fx.length) {
@@ -1651,6 +1679,7 @@ const view = {
   group: localStorage.getItem('pf.group') || 'month',
   days: 0,          // Show: only photos updated in the last N days (0 = all). Not kept: a filter left on would hide photos next time.
   only: '',         // Show: 'fixed' = only photos a fix replaced, each beside its kept original
+  media: '',        // the Photos / Videos switch: 'photo', 'video' or '' (both). Not kept, like Show.
   autoSort: null,   // the order to go back to when the filter is turned off, if choosing it switched to "Recently updated first"
   more: false,
   loading: false,
@@ -1836,7 +1865,7 @@ async function matchingIds() {
   const q = $('#q').value.trim();
   const sort = view.group === 'folder' ? 'folder' : view.sort;
   try {
-    const r = await api('search_ids', { qs: 'q=' + encodeURIComponent(q) + '&sort=' + sort + '&days=' + view.days + '&only=' + view.only });
+    const r = await api('search_ids', { qs: 'q=' + encodeURIComponent(q) + '&sort=' + sort + '&days=' + view.days + '&only=' + view.only + '&media=' + view.media });
     view.matchIds = new Set(r.ids);
     return r.ids;
   } catch (e) { toast(e.message, 'err'); return null; }
@@ -2576,13 +2605,18 @@ async function doSearch(append = false) {
   const sort = view.group === 'folder' ? 'folder' : view.sort;
   const offset = append ? lastResults.length : 0;
   try {
-    const data = await api('search', { qs: 'q=' + encodeURIComponent(q) + '&sort=' + sort + '&days=' + view.days + '&only=' + view.only + '&limit=' + PAGE + '&offset=' + offset });
+    const data = await api('search', { qs: 'q=' + encodeURIComponent(q) + '&sort=' + sort + '&days=' + view.days + '&only=' + view.only + '&media=' + view.media + '&limit=' + PAGE + '&offset=' + offset });
     view.more = !!data.more;
     renderResults(append ? lastResults.concat(data.results) : data.results);
     if (!append) window.scrollTo(0, 0);
     $('#moreWrap').style.display = view.more ? '' : 'none';
-    $('#viewCount').textContent = lastResults.length ? lastResults.length + (view.more ? '+' : '') + (q ? (lastResults.length === 1 && !view.more ? ' match' : ' matches') : (lastResults.length === 1 && !view.more ? ' photo' : ' photos'))
-      + (view.days ? ' updated in the last ' + (view.days === 1 ? 'day' : view.days + ' days') : '') + (view.only ? (lastResults.length === 1 && !view.more ? ' fixed, with its original' : ' fixed, with their originals') : '') : '';
+    const one = lastResults.length === 1 && !view.more;
+    // What the count counts: videos with the Videos switch, photos with Photos; with both, the
+    // videos shown so far say whether it is "photos and videos".
+    const noun = view.media === 'video' ? (one ? ' video' : ' videos')
+      : view.media === 'photo' || !lastResults.some(isVideoRow) ? (one ? ' photo' : ' photos') : ' photos and videos';
+    $('#viewCount').textContent = lastResults.length ? lastResults.length + (view.more ? '+' : '') + (q ? (one ? ' match' : ' matches') + (view.media ? ' (' + noun.trim() + ')' : '') : noun)
+      + (view.days ? ' updated in the last ' + (view.days === 1 ? 'day' : view.days + ' days') : '') + (view.only ? (one ? ' fixed, with its original' : ' fixed, with their originals') : '') : '';
   } catch (e) {
     toast(e.message, 'err');
   } finally {
@@ -2598,8 +2632,18 @@ $('#groupSel').value = view.group;
 $('#sortSel').addEventListener('change', () => { view.sort = $('#sortSel').value; view.autoSort = null; localStorage.setItem('pf.sort', view.sort); doSearch(); });
 // Show: recently updated photos. Turning it on orders them by the change, newest first (unless the
 // order was chosen by hand meanwhile, turning it off goes back to the order before).
+// The Photos / Videos switch (and the header's Videos count, which turns Videos on and off).
+function setMedia(m) {
+  view.media = m === 'photo' || m === 'video' ? m : '';
+  document.querySelectorAll('#mediaSwitch button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.media === view.media)));
+  $('#pill-videos').title = view.media === 'video' ? 'Show photos and videos' : 'Show only your videos';
+  doSearch();
+}
+document.querySelectorAll('#mediaSwitch button').forEach(b => b.addEventListener('click', () => setMedia(b.dataset.media)));
+$('#pill-videos').addEventListener('click', () => setMedia(view.media === 'video' ? '' : 'video'));
+$('#pill-videos').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMedia(view.media === 'video' ? '' : 'video'); } });
 $('#recentSel').addEventListener('change', () => {
-  view.only = /^(fixed|videos$|photos$)/.test($('#recentSel').value) ? $('#recentSel').value : '';
+  view.only = /^fixed/.test($('#recentSel').value) ? $('#recentSel').value : '';
   view.days = +$('#recentSel').value || 0;
   if (view.days && view.sort !== 'updated') { view.autoSort = view.sort; view.sort = 'updated'; }
   else if (!view.days && view.autoSort) { view.sort = view.autoSort; view.autoSort = null; }

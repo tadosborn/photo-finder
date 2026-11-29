@@ -23,6 +23,11 @@ function pf_only_filter(string $only): string {
     return in_array($only, ['fixed:blur', 'fixed:colour', 'fixed:enlarge', 'fixed:cloud', 'fixed:smaller'], true) ? $only : '';
 }
 
+/** The gallery's Photos / Videos switch for search and search_ids: 'photo', 'video' or '' (both). */
+function pf_media_filter(string $media): string {
+    return $media === 'photo' || $media === 'video' ? $media : '';
+}
+
 /** Provider settings from a Settings form post. Blank key fields keep the saved key. */
 function pf_provider_fields(array $in, array $saved): array {
     $out = [];
@@ -360,16 +365,18 @@ try {
             // Recently updated: only the last N days (1, 7 or 30); 0 = every photo.
             $days = max(0, min(366, (int)($_GET['days'] ?? 0)));
             $only = pf_only_filter((string)($_GET['only'] ?? ''));
-            $rows = Db::search($q, $limit + 1, $offset, $sort, $days > 0 ? time() - $days * 86400 : 0, $only);   // one extra row says whether there is more
+            $rows = Db::search($q, $limit + 1, $offset, $sort, $days > 0 ? time() - $days * 86400 : 0, $only, pf_media_filter((string)($_GET['media'] ?? '')));   // one extra row says whether there is more
             $more = count($rows) > $limit;
             if ($more) array_pop($rows);
             require_once __DIR__ . '/lib/Fixes.php';
-            if ($only !== '') require_once __DIR__ . '/lib/Restore.php';
+            // The kept original beside each fixed photo (Show: Fixed photos); the media filters have none.
+            $withOriginal = $only === 'fixed' || str_starts_with($only, 'fixed:');
+            if ($withOriginal) require_once __DIR__ . '/lib/Restore.php';
             foreach ($rows as &$row) {
                 // What fixed it (the gallery's mark), and with Show: Fixed photos, its kept original
                 // to show the two side by side.
                 $row['fixes'] = Fixes::decode($row['fixes'] ?? null);
-                if ($only !== '') {
+                if ($withOriginal) {
                     $k = Restore::keptOriginal((string)$row['path']);
                     $row['original_id'] = $k !== null ? pf_path_id($k) : null;
                 }
@@ -382,7 +389,7 @@ try {
             $q = (string)($_GET['q'] ?? '');
             $sort = in_array($_GET['sort'] ?? '', ['new', 'old', 'folder', 'relevance', 'updated'], true) ? $_GET['sort'] : 'new';
             $days = max(0, min(366, (int)($_GET['days'] ?? 0)));
-            $rows = Db::search($q, 100000, 0, $sort, $days > 0 ? time() - $days * 86400 : 0, pf_only_filter((string)($_GET['only'] ?? '')));
+            $rows = Db::search($q, 100000, 0, $sort, $days > 0 ? time() - $days * 86400 : 0, pf_only_filter((string)($_GET['only'] ?? '')), pf_media_filter((string)($_GET['media'] ?? '')));
             pf_json(['ids' => array_column($rows, 'id')]);
         }
         case 'reset_errors': {

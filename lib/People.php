@@ -386,8 +386,74 @@ final class People {
         $st->execute([':n' => $name]);
         $id = $st->fetchColumn();
         if ($id !== false) return (int)$id;
+        // An earlier name of someone (merged into them, or renamed from): that person, not a new one.
+        $st = $pdo->prepare('SELECT a.person_id FROM person_alias a JOIN person p ON p.id = a.person_id WHERE a.name = :n');
+        $st->execute([':n' => $name]);
+        $id = $st->fetchColumn();
+        if ($id !== false) return (int)$id;
         $pdo->prepare('INSERT INTO person (name, created_at) VALUES (:n, :t)')->execute([':n' => $name, ':t' => time()]);
         return (int)$pdo->lastInsertId();
+    }
+
+    /** $fn in one transaction: a change of who is in photos and its effects on their People line,
+     *  search and description happen together or not at all. (Photo by photo, a naming of a few
+     *  hundred photos while the worker was busy once stopped part way: 11-28, before 1.0.27.) */
+    private static function atomically(callable $fn): mixed {
+        $pdo = Db::get();
+        if ($pdo->inTransaction()) return $fn();
+        $pdo->beginTransaction();
+        try {
+            $r = $fn();
+            $pdo->commit();
+            return $r;
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+    }
+
+    /** $old, person $from's name until now, is an earlier name of person $pid (merged into them, or
+     *  renamed from): kept, so a photo's own metadata or a later scan that says $old means them
+     *  ($from's own earlier names too). Returns the photos whose own names (metadata, the editor)
+     *  or kept face regions say $old, for namesChanged(). */
+    private static function rememberName(string $old, int $from, int $pid): array {
+        $pdo = Db::get();
+        $old = trim($old);
+        $pdo->prepare('UPDATE person_alias SET person_id = :p WHERE person_id = :f')->execute([':p' => $pid, ':f' => $from]);
+        $pdo->prepare('INSERT OR REPLACE INTO person_alias (name, person_id) VALUES (:n, :p)')->execute([':n' => $old, ':p' => $pid]);
+        $st = $pdo->prepare("SELECT id, faces_meta, regions_extra FROM images WHERE faces_meta LIKE :l ESCAPE '\\' OR regions_extra LIKE :l ESCAPE '\\'");
+        $st->execute([':l' => '%' . str_replace(['\\', '%', '_'], ['\\\\', '\%', '\_'], $old) . '%']);
+        // Only where it is that whole name ("Ian", not "Brian" or "Ian Osborn").
+        $key = mb_strtolower($old);
+        $out = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $names = array_map(static fn($n) => mb_strtolower(trim($n)), explode(',', (string)$r['faces_meta']));
+            foreach ((array)json_decode((string)$r['regions_extra'], true) as $g) if (is_array($g)) $names[] = mb_strtolower(trim((string)($g['name'] ?? '')));
+            if (in_array($key, $names, true)) $out[] = (string)$r['id'];
+        }
+        return $out;
+    }
+
+    /** A person's own name is never an earlier name (of theirs, renamed back; or of someone else). */
+    private static function dropOwnNames(): void {
+        Db::get()->exec('DELETE FROM person_alias WHERE name IN (SELECT name FROM person)');
+    }
+
+    /** Photos whose names did not reach their People line and search, or whose description was not
+     *  written again after someone in them was named (a naming that stopped part way, before
+     *  1.0.27): put right and queued to be described again. The worker runs this at start.
+     *  Returns how many photos it put right. */
+    public static function healNames(): int {
+        $pdo = Db::get();
+        $ids = $pdo->query("SELECT i.id FROM images i WHERE i.status = 'ok' AND (
+                EXISTS (SELECT 1 FROM face f JOIN person p ON p.id = f.person_id
+                        WHERE f.image_id = i.id AND instr(lower(COALESCE(i.faces, '')), lower(p.name)) = 0)
+                OR (COALESCE(i.redescribe, 0) = 0 AND i.error IS NULL AND COALESCE(i.description_manual, 0) = 0
+                    AND COALESCE(i.indexed_at, 0) < (SELECT MAX(f.confirmed_at) FROM face f
+                        WHERE f.image_id = i.id AND f.person_id IS NOT NULL AND f.source = 'user' AND f.ignored = 0)))")
+            ->fetchAll(PDO::FETCH_COLUMN);
+        if ($ids) self::atomically(static fn() => self::namesChanged($ids));
+        return count($ids);
     }
 
     private static function faceIds(array $ids): array {
@@ -428,32 +494,36 @@ final class People {
     public static function assign(array $faceIds, ?int $personId, ?string $name): array {
         $faceIds = self::faceIds($faceIds);
         if (!$faceIds) throw new InvalidArgumentException('No faces chosen.');
-        $pid = $personId ?: self::ensurePerson((string)$name);
-        if (!self::personRow($pid)) throw new InvalidArgumentException('That person is not in the list.');
-        $pdo = Db::get();
-        $before = self::imagesOf($faceIds);
-        foreach (array_chunk($faceIds, 500) as $c) {
-            $ph = implode(',', array_fill(0, count($c), '?'));
-            $pdo->prepare("UPDATE face SET person_id = ?, ignored = 0, source = 'user', confirmed_at = ? WHERE id IN ($ph)")->execute(array_merge([$pid, time()], $c));
-            $pdo->prepare("DELETE FROM face_reject WHERE person_id = ? AND face_id IN ($ph)")->execute(array_merge([$pid], $c));
-        }
-        self::namesChanged($before);
-        return self::personRow($pid) ?? [];
+        return self::atomically(static function () use ($faceIds, $personId, $name): array {
+            $pid = $personId ?: self::ensurePerson((string)$name);
+            if (!self::personRow($pid)) throw new InvalidArgumentException('That person is not in the list.');
+            $pdo = Db::get();
+            $before = self::imagesOf($faceIds);
+            foreach (array_chunk($faceIds, 500) as $c) {
+                $ph = implode(',', array_fill(0, count($c), '?'));
+                $pdo->prepare("UPDATE face SET person_id = ?, ignored = 0, source = 'user', confirmed_at = ? WHERE id IN ($ph)")->execute(array_merge([$pid, time()], $c));
+                $pdo->prepare("DELETE FROM face_reject WHERE person_id = ? AND face_id IN ($ph)")->execute(array_merge([$pid], $c));
+            }
+            self::namesChanged($before);
+            return self::personRow($pid) ?? [];
+        });
     }
 
     /** Faces $faceIds are not who they were confirmed as (and are not suggested as them again). */
     public static function unassign(array $faceIds): void {
         $faceIds = self::faceIds($faceIds);
-        $pdo = Db::get();
-        $imgs = self::imagesOf($faceIds);
-        foreach ($faceIds as $f) {
-            $p = $pdo->prepare('SELECT person_id FROM face WHERE id = :f');
-            $p->execute([':f' => $f]);
-            $pid = $p->fetchColumn();
-            if ($pid) $pdo->prepare('INSERT OR IGNORE INTO face_reject (face_id, person_id) VALUES (:f, :p)')->execute([':f' => $f, ':p' => $pid]);
-            $pdo->prepare('UPDATE face SET person_id = NULL, source = NULL, confirmed_at = NULL WHERE id = :f')->execute([':f' => $f]);
-        }
-        self::namesChanged($imgs);
+        self::atomically(static function () use ($faceIds): void {
+            $pdo = Db::get();
+            $imgs = self::imagesOf($faceIds);
+            foreach ($faceIds as $f) {
+                $p = $pdo->prepare('SELECT person_id FROM face WHERE id = :f');
+                $p->execute([':f' => $f]);
+                $pid = $p->fetchColumn();
+                if ($pid) $pdo->prepare('INSERT OR IGNORE INTO face_reject (face_id, person_id) VALUES (:f, :p)')->execute([':f' => $f, ':p' => $pid]);
+                $pdo->prepare('UPDATE face SET person_id = NULL, source = NULL, confirmed_at = NULL WHERE id = :f')->execute([':f' => $f]);
+            }
+            self::namesChanged($imgs);
+        });
     }
 
     /** Faces $faceIds are not person $personId: not suggested as them again. */
@@ -465,66 +535,90 @@ final class People {
     /** Faces $faceIds are not someone to name (strangers, a poster, not a face): out of the groups. */
     public static function ignore(array $faceIds, bool $on = true): void {
         $faceIds = self::faceIds($faceIds);
-        $named = [];
-        foreach (array_chunk($faceIds, 500) as $c) {
-            $ph = implode(',', array_fill(0, count($c), '?'));
-            $st = Db::get()->prepare("SELECT DISTINCT image_id FROM face WHERE person_id IS NOT NULL AND id IN ($ph)");
-            $st->execute($c);
-            $named = array_merge($named, $st->fetchAll(PDO::FETCH_COLUMN));
-            Db::get()->prepare('UPDATE face SET ignored = ?' . ($on ? ', person_id = NULL, source = NULL, confirmed_at = NULL' : '') . " WHERE id IN ($ph)")
-                ->execute(array_merge([$on ? 1 : 0], $c));
-        }
-        if ($named) self::namesChanged($named);
+        self::atomically(static function () use ($faceIds, $on): void {
+            $named = [];
+            foreach (array_chunk($faceIds, 500) as $c) {
+                $ph = implode(',', array_fill(0, count($c), '?'));
+                $st = Db::get()->prepare("SELECT DISTINCT image_id FROM face WHERE person_id IS NOT NULL AND id IN ($ph)");
+                $st->execute($c);
+                $named = array_merge($named, $st->fetchAll(PDO::FETCH_COLUMN));
+                Db::get()->prepare('UPDATE face SET ignored = ?' . ($on ? ', person_id = NULL, source = NULL, confirmed_at = NULL' : '') . " WHERE id IN ($ph)")
+                    ->execute(array_merge([$on ? 1 : 0], $c));
+            }
+            if ($named) self::namesChanged($named);
+        });
     }
 
-    /** Rename person $id; to a name someone else has = the same person: merged. */
+    /** Rename person $id; to a name someone else has = the same person: merged. The old name stays
+     *  theirs (rememberName): photos whose own metadata says it, and later scans, mean them. */
     public static function rename(int $id, string $name): array {
         $name = self::cleanName($name);
         if ($name === '') throw new InvalidArgumentException('Type a name.');
-        $st = Db::get()->prepare('SELECT id FROM person WHERE name = :n COLLATE NOCASE AND id <> :id');
-        $st->execute([':n' => $name, ':id' => $id]);
-        $other = $st->fetchColumn();
-        if ($other !== false) return self::merge($id, (int)$other);
-        Db::get()->prepare('UPDATE person SET name = :n WHERE id = :id')->execute([':n' => $name, ':id' => $id]);
-        self::namesChanged(self::imagesOfPerson($id));
-        return self::personRow($id) ?? [];
+        return self::atomically(static function () use ($id, $name): array {
+            $st = Db::get()->prepare('SELECT id FROM person WHERE name = :n COLLATE NOCASE AND id <> :id');
+            $st->execute([':n' => $name, ':id' => $id]);
+            $other = $st->fetchColumn();
+            if ($other !== false) return self::merge($id, (int)$other);
+            $row = self::personRow($id);
+            if (!$row) throw new InvalidArgumentException('That person is not in the list.');
+            Db::get()->prepare('UPDATE person SET name = :n WHERE id = :id')->execute([':n' => $name, ':id' => $id]);
+            $also = mb_strtolower($row['name']) !== mb_strtolower($name) ? self::rememberName($row['name'], $id, $id) : [];
+            self::dropOwnNames();
+            self::namesChanged(array_merge(self::imagesOfPerson($id), $also));
+            return self::personRow($id) ?? [];
+        });
     }
 
-    /** Person $from is person $into: their faces join, $from goes. */
+    /** Person $from is person $into: their faces join, $from goes. $from's name stays as an earlier
+     *  name of $into's (rememberName): photos whose own metadata says it, and later scans, mean $into. */
     public static function merge(int $from, int $into): array {
         if ($from === $into || !self::personRow($from) || !self::personRow($into)) throw new InvalidArgumentException('Choose two different people.');
-        $pdo = Db::get();
-        $imgs = self::imagesOfPerson($from);
-        $pdo->prepare('UPDATE face SET person_id = :i WHERE person_id = :f')->execute([':i' => $into, ':f' => $from]);
-        $pdo->prepare('UPDATE OR IGNORE face_reject SET person_id = :i WHERE person_id = :f')->execute([':i' => $into, ':f' => $from]);
-        $pdo->prepare('DELETE FROM face_reject WHERE person_id = :f')->execute([':f' => $from]);
-        $pdo->prepare('DELETE FROM person WHERE id = :f')->execute([':f' => $from]);
-        self::namesChanged($imgs);
-        return self::personRow($into) ?? [];
+        return self::atomically(static function () use ($from, $into): array {
+            $pdo = Db::get();
+            $imgs = self::imagesOfPerson($from);
+            $also = self::rememberName((string)self::personRow($from)['name'], $from, $into);
+            $pdo->prepare('UPDATE face SET person_id = :i WHERE person_id = :f')->execute([':i' => $into, ':f' => $from]);
+            $pdo->prepare('UPDATE OR IGNORE face_reject SET person_id = :i WHERE person_id = :f')->execute([':i' => $into, ':f' => $from]);
+            $pdo->prepare('DELETE FROM face_reject WHERE person_id = :f')->execute([':f' => $from]);
+            $pdo->prepare('DELETE FROM person WHERE id = :f')->execute([':f' => $from]);
+            self::dropOwnNames();
+            $changed = array_values(array_unique(array_merge($imgs, $also)));
+            self::namesChanged($changed);
+            // $into's own photos keep their names (and descriptions); their search entries take the
+            // earlier name, so it finds every photo of them.
+            foreach (array_diff(self::imagesOfPerson($into), $changed) as $id) Db::refreshFaces((string)$id);
+            return self::personRow($into) ?? [];
+        });
     }
 
-    /** Take person $id off the list: their faces are unnamed again. */
+    /** Take person $id off the list: their faces are unnamed again (and their earlier names go). */
     public static function deletePerson(int $id): void {
-        $pdo = Db::get();
-        $imgs = self::imagesOfPerson($id);
-        $pdo->prepare('UPDATE face SET person_id = NULL, source = NULL, confirmed_at = NULL WHERE person_id = :p')->execute([':p' => $id]);
-        $pdo->prepare('DELETE FROM face_reject WHERE person_id = :p')->execute([':p' => $id]);
-        $pdo->prepare('DELETE FROM person WHERE id = :p')->execute([':p' => $id]);
-        self::namesChanged($imgs);
+        self::atomically(static function () use ($id): void {
+            $pdo = Db::get();
+            $imgs = self::imagesOfPerson($id);
+            $pdo->prepare('UPDATE face SET person_id = NULL, source = NULL, confirmed_at = NULL WHERE person_id = :p')->execute([':p' => $id]);
+            $pdo->prepare('DELETE FROM face_reject WHERE person_id = :p')->execute([':p' => $id]);
+            $pdo->prepare('DELETE FROM person_alias WHERE person_id = :p')->execute([':p' => $id]);
+            $pdo->prepare('DELETE FROM person WHERE id = :p')->execute([':p' => $id]);
+            self::namesChanged($imgs);
+        });
     }
 
     /** Forget everything about faces: found faces, people, their pictures. Photos are scanned again
      *  only if asked. The names photos carry in their own metadata stay on their People line. */
     public static function forget(): void {
-        $pdo = Db::get();
-        $imgs = $pdo->query('SELECT DISTINCT image_id FROM face WHERE person_id IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN);
-        $pdo->exec('DELETE FROM face_reject');
-        $pdo->exec('DELETE FROM face');
-        $pdo->exec('DELETE FROM person');
-        $pdo->exec('UPDATE images SET faces_scanned_at = NULL, regions_extra = NULL');
+        self::atomically(static function (): void {
+            $pdo = Db::get();
+            $imgs = $pdo->query('SELECT DISTINCT image_id FROM face WHERE person_id IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN);
+            $pdo->exec('DELETE FROM face_reject');
+            $pdo->exec('DELETE FROM face');
+            $pdo->exec('DELETE FROM person_alias');
+            $pdo->exec('DELETE FROM person');
+            $pdo->exec('UPDATE images SET faces_scanned_at = NULL, regions_extra = NULL');
+            self::namesChanged($imgs);
+        });
         foreach (glob(self::thumbsDir() . '/*.jpg') ?: [] as $t) @unlink($t);
         @unlink(self::dir() . '/groups.json');
-        self::namesChanged($imgs);
     }
 
     // ------------------------------------------------------------------ what the People window shows
@@ -682,9 +776,11 @@ final class People {
         $x = Db::get()->prepare('SELECT regions_extra FROM images WHERE id = :i');
         $x->execute([':i' => $id]);
         foreach ((array)json_decode((string)$x->fetchColumn(), true) as $g) {
-            if (!is_array($g) || isset($names[mb_strtolower((string)($g['name'] ?? ''))])) continue;
-            $regions[] = ['name' => (string)$g['name'], 'box' => array_map('floatval', (array)$g['box'])];
-            $names[mb_strtolower((string)$g['name'])] = (string)$g['name'];
+            if (!is_array($g)) continue;
+            $n = Db::personName((string)($g['name'] ?? ''));   // an earlier name of someone: their name now
+            if ($n === '' || isset($names[mb_strtolower($n)])) continue;
+            $regions[] = ['name' => $n, 'box' => array_map('floatval', (array)$g['box'])];
+            $names[mb_strtolower($n)] = $n;
         }
         return ['names' => array_values($names), 'regions' => $regions, 'width' => (int)$info[0], 'height' => (int)$info[1]];
     }

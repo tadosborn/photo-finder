@@ -169,6 +169,11 @@ final class Db {
             face_id INTEGER NOT NULL,
             person_id INTEGER NOT NULL,
             PRIMARY KEY (face_id, person_id))');
+        // A person's earlier names (People: merged into them, or renamed from): a photo's own
+        // metadata that still says "Tad" means "Tad Osborn", and a scan does not bring "Tad" back.
+        $pdo->exec('CREATE TABLE IF NOT EXISTS person_alias (
+            name TEXT PRIMARY KEY COLLATE NOCASE,
+            person_id INTEGER NOT NULL)');
         // What replaced the photo ("enhanced", "deblurred"...), for Restore's name for that version.
         if (!in_array('replaced_with', $colNames, true)) {
             $pdo->exec('ALTER TABLE images ADD COLUMN replaced_with TEXT');
@@ -235,7 +240,7 @@ final class Db {
                      && (int)$pdo->query("SELECT COUNT(*) FROM images WHERE status='ok'")->fetchColumn() > 0;
         if ($needsReindex) {
             $rows = $pdo->query("SELECT id, COALESCE(description,'') d, COALESCE(tags,'') t,
-                                        COALESCE(text_in_image,'') tx, COALESCE(faces,'') f, path
+                                        COALESCE(text_in_image,'') tx, " . self::FTS_FACES . " f, path
                                  FROM images WHERE status='ok'")->fetchAll(PDO::FETCH_ASSOC);
             $pdo->beginTransaction();
             $stmt = $pdo->prepare(
@@ -323,7 +328,7 @@ final class Db {
             $pdo->prepare('DELETE FROM images_fts WHERE id = :o')->execute([':o' => $oldId]);
             $pdo->prepare(
                 "INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename)
-                 SELECT id, COALESCE(description,''), COALESCE(tags,''), COALESCE(text_in_image,''), COALESCE(faces,''), :fn
+                 SELECT id, COALESCE(description,''), COALESCE(tags,''), COALESCE(text_in_image,''), " . self::FTS_FACES . ", :fn
                  FROM images WHERE id = :n AND status = 'ok'"
             )->execute([':n' => $newId, ':fn' => self::filenameTokens($newPath)]);
             $pdo->prepare('UPDATE face SET image_id = :n WHERE image_id = :o')->execute([':n' => $newId, ':o' => $oldId]);
@@ -372,7 +377,7 @@ final class Db {
                 ':by' => $describedBy,
                 ':id' => $id,
             ]);
-            $fq = $pdo->prepare('SELECT faces FROM images WHERE id = :id');
+            $fq = $pdo->prepare('SELECT ' . self::FTS_FACES . ' FROM images WHERE id = :id');   // People line + earlier names
             $fq->execute([':id' => $id]);
             $faces = (string)$fq->fetchColumn();
             $pdo->prepare('DELETE FROM images_fts WHERE id = :id')->execute([':id' => $id]);
@@ -399,15 +404,26 @@ final class Db {
         self::refreshFaces($id);
     }
 
+    /** $name, or the person's name now when $name is an earlier name of theirs (People: merged into
+     *  them, or renamed from it). */
+    public static function personName(string $name): string {
+        $name = trim($name);
+        if ($name === '') return '';
+        $st = self::get()->prepare('SELECT p.name FROM person_alias a JOIN person p ON p.id = a.person_id WHERE a.name = :n');
+        $st->execute([':n' => $name]);
+        $now = $st->fetchColumn();
+        return $now !== false ? (string)$now : $name;
+    }
+
     /** faces (shown and searched) = the confirmed people, left to right, then any other name the
-     *  photo's metadata or the editor gives. */
+     *  photo's metadata or the editor gives (an earlier name of a person as their name now). */
     public static function refreshFaces(string $id): void {
         $st = self::get()->prepare('SELECT p.name FROM face f JOIN person p ON p.id = f.person_id WHERE f.image_id = :id ORDER BY f.x');
         $st->execute([':id' => $id]);
         $names = $st->fetchAll(PDO::FETCH_COLUMN);
         $m = self::get()->prepare('SELECT COALESCE(faces_meta, \'\') FROM images WHERE id = :id');
         $m->execute([':id' => $id]);
-        foreach (explode(',', (string)$m->fetchColumn()) as $n) $names[] = trim($n);
+        foreach (explode(',', (string)$m->fetchColumn()) as $n) $names[] = self::personName($n);
         $out = [];
         foreach ($names as $n) {
             if ($n !== '' && !isset($out[mb_strtolower($n)])) $out[mb_strtolower($n)] = $n;
@@ -463,7 +479,7 @@ final class Db {
             $pdo->prepare(
                 "INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename)
                  SELECT id, COALESCE(description,''), COALESCE(tags,''),
-                        COALESCE(text_in_image,''), COALESCE(faces,''), :fn
+                        COALESCE(text_in_image,''), " . self::FTS_FACES . ", :fn
                  FROM images WHERE id = :id"
             )->execute([':id' => $id, ':fn' => self::filenameTokens($imgPath)]);
             $pdo->commit();
@@ -497,7 +513,9 @@ final class Db {
     public static function updateFaces(string $id, array $faces): void {
         $pdo = self::get();
         $facesStr = implode(', ', array_map('strval', $faces));
-        $pdo->beginTransaction();
+        // Inside a caller's transaction (People: naming many photos at once), part of it.
+        $own = !$pdo->inTransaction();
+        if ($own) $pdo->beginTransaction();
         try {
             $pdo->prepare('UPDATE images SET faces = :f WHERE id = :id')
                 ->execute([':f' => $facesStr, ':id' => $id]);
@@ -509,12 +527,12 @@ final class Db {
             $pdo->prepare(
                 "INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename)
                  SELECT id, COALESCE(description,''), COALESCE(tags,''),
-                        COALESCE(text_in_image,''), COALESCE(faces,''), :fn
+                        COALESCE(text_in_image,''), " . self::FTS_FACES . ", :fn
                  FROM images WHERE id = :id"
             )->execute([':id' => $id, ':fn' => self::filenameTokens($imgPath)]);
-            $pdo->commit();
+            if ($own) $pdo->commit();
         } catch (Throwable $e) {
-            $pdo->rollBack();
+            if ($own) $pdo->rollBack();
             throw $e;
         }
     }
@@ -547,7 +565,8 @@ final class Db {
                 SUM(CASE WHEN export_error IS NOT NULL AND export_error != '' AND COALESCE(export_error_acknowledged, 0) = 0 THEN 1 ELSE 0 END) AS export_errors,
                 SUM(CASE WHEN export_error IS NOT NULL AND export_error != '' AND COALESCE(export_error_acknowledged, 0) = 1 THEN 1 ELSE 0 END) AS export_errors_acknowledged,
                 SUM(CASE WHEN lat IS NOT NULL AND lon IS NOT NULL THEN 1 ELSE 0 END) AS with_location,
-                SUM(CASE WHEN taken_at IS NOT NULL AND taken_at != '' THEN 1 ELSE 0 END) AS with_date
+                SUM(CASE WHEN taken_at IS NOT NULL AND taken_at != '' THEN 1 ELSE 0 END) AS with_date,
+                SUM(CASE WHEN status = 'ok' AND gallery_hidden = 0 AND media = 'video' THEN 1 ELSE 0 END) AS videos
              FROM images"
         )->fetch(PDO::FETCH_ASSOC) ?: [];
         return [
@@ -562,11 +581,18 @@ final class Db {
             'export_errors_acknowledged' => (int)($row['export_errors_acknowledged'] ?? 0),
             'with_location' => (int)($row['with_location'] ?? 0),
             'with_date' => (int)($row['with_date'] ?? 0),
+            'videos' => (int)($row['videos'] ?? 0),   // videos in the gallery (the header's Videos count)
         ];
     }
 
     /** Embed metadata leaves out videos ExifTool cannot write (Video::WRITABLE_EXTS: MP4, MOV...). */
-    public const EXPORTABLE_SQL = " AND (media <> 'video' OR lower(path) LIKE '%.mp4' OR lower(path) LIKE '%.m4v' OR lower(path) LIKE '%.mov' OR lower(path) LIKE '%.3gp')";
+    /** What a photo's search entry holds for who is in it: its People line, then the earlier names
+     *  (People: merged or renamed from) of the people in it, so "Bob Freeman" still finds Robert
+     *  Freeman. An SQL expression over a row of images. */
+    public const FTS_FACES = "COALESCE(images.faces, '') || COALESCE((SELECT ' ' || group_concat(a.name, ' ') FROM person_alias a
+        WHERE a.person_id IN (SELECT f.person_id FROM face f WHERE f.image_id = images.id AND f.person_id IS NOT NULL)), '')";
+
+    public const EXPORTABLE_SQL =" AND (media <> 'video' OR lower(path) LIKE '%.mp4' OR lower(path) LIKE '%.m4v' OR lower(path) LIKE '%.mov' OR lower(path) LIKE '%.3gp')";
 
     public static function nextExportPending(int $limit): array {
         $stmt = self::get()->prepare(
@@ -798,8 +824,10 @@ final class Db {
 
     /** $since > 0: only photos updated (updated_at) at or after that Unix time. $only 'fixed': only
      *  photos a fix replaced (their original kept beside them); 'fixed:<step>' only those whose
-     *  fixes include that kind of change (Fixes::STEPS: blur, colour, enlarge, cloud, smaller). */
-    public static function search(string $query, int $limit = 100, int $offset = 0, string $sort = 'new', int $since = 0, string $only = ''): array {
+     *  fixes include that kind of change (Fixes::STEPS: blur, colour, enlarge, cloud, smaller).
+     *  $media 'photo' or 'video': only that kind (the gallery's Photos / Videos switch), combined
+     *  with the rest. ($only 'videos' / 'photos' is the same filter, from before the switch.) */
+    public static function search(string $query, int $limit = 100, int $offset = 0, string $sort = 'new', int $since = 0, string $only = '', string $media = ''): array {
         $query = trim($query);
         $date = "COALESCE(NULLIF(i.taken_at, ''), NULLIF(i.folder_year, ''))";
         $cols = "i.id, i.path, i.description, i.tags, i.faces, i.width, i.height, i.lat, i.lon, i.taken_at, i.updated_at, i.fixes, i.media, i.duration, i.vcodec, {$date} AS sort_date";
@@ -815,7 +843,8 @@ final class Db {
         if ($fixed && $only !== 'fixed') require_once __DIR__ . '/Fixes.php';
         $recent = ($since > 0 ? ' AND i.updated_at >= ' . $since : '') . ($fixed ? ' AND i.replaced_with IS NOT NULL' : '')
             . ($fixed && $only !== 'fixed' ? Fixes::stepSql(substr($only, 6)) : '')
-            . match ($only) { 'videos' => " AND i.media = 'video'", 'photos' => " AND i.media = 'photo'", default => '' };
+            . match ($only) { 'videos' => " AND i.media = 'video'", 'photos' => " AND i.media = 'photo'", default => '' }
+            . match ($media) { 'video' => " AND i.media = 'video'", 'photo' => " AND i.media = 'photo'", default => '' };
         $page = function (PDOStatement $stmt) use ($limit, $offset): array {
             $stmt->bindValue(':n', $limit, PDO::PARAM_INT);
             $stmt->bindValue(':o', $offset, PDO::PARAM_INT);

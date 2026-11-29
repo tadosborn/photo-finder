@@ -15,7 +15,8 @@ you can search instantly.
   and described by themselves; Settings > Folders can turn that off.
 - **Videos.** Videos in your folders are described from four of their frames (about what a
   photo costs), found by search, dated and placed like the photos around them, and play in the
-  photo view. Videos a browser cannot play as they are (.avi, .wmv, some phone videos) get a
+  photo view. The Photos / Videos switch above the gallery (or the Videos count in the header)
+  shows only videos, or only photos. Videos a browser cannot play as they are (.avi, .wmv, some phone videos) get a
   playback copy; the original is never changed. Share, Delete and Embed metadata (MP4 and MOV)
   work for videos too; Fix blur, Enhance, Rotate, People and Clean up are for photos. The first
   video downloads FFmpeg, a free video tool (about 114 MB, once).
@@ -54,7 +55,9 @@ you can search instantly.
   that look like one person. Each person's page suggests more of their photos for you to confirm.
   Confirmed names are searchable, and the describing AI uses them ("Tad and Jane at the beach").
   Embed metadata writes them into the files with each face's position. In the photo view, F
-  shows a box around each face to name it.
+  shows a box around each face to name it. Merging two names for one person ("Tad" into "Tad
+  Osborn"), or renaming someone, keeps the old name as theirs: searching it still finds them, and
+  photos whose own metadata says it are theirs.
 - **Recently updated.** Show only the photos added, described, edited, rotated or fixed in the
   last day, 7 days or 30 days, newest change first.
 - **One picture, one place.** The gallery shows each photo once: the versions Fix blur, Enlarge

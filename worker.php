@@ -40,6 +40,15 @@ try {
 } catch (Throwable $e) {
     log_line('Moving kept originals into Originals folders failed: ' . $e->getMessage());
 }
+// 1.0.27: photos a naming in People reached only part way (their People line, search and
+// description): put right, and described again with the names.
+try {
+    require_once __DIR__ . '/lib/People.php';
+    $healed = People::healNames();
+    if ($healed) log_line("People: brought the names up to date in $healed " . ($healed === 1 ? 'photo' : 'photos') . '; they will be described again with them.');
+} catch (Throwable $e) {
+    log_line('Bringing the names in People up to date failed: ' . $e->getMessage());
+}
 
 $idleSleep = 2;
 $lastSettingsLoad = 0;
