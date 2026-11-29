@@ -759,6 +759,9 @@ final class Db {
                 $out[] = ['id' => (string)$c['id'], 'path' => (string)$c['path']];
                 continue;
             }
+            // In Originals under the name of ANOTHER photo in the folder (e.g. "X (enhanced).jpg"
+            // promoted to a photo, then replaced): that photo's kept original, not one of ours.
+            if (pf_in_originals((string)$c['path']) && is_file($t)) continue;
             while (true) {
                 $u = preg_replace('/ \([^()]*\)(\.[^.\/]*)?$/', '', $t);   // take off the last " (...)"
                 if (!is_string($u) || $u === $t) break;

@@ -109,12 +109,15 @@ function pf_in_originals(string $path): bool {
     return strcasecmp(basename(pf_norm_path(dirname($path))), PF_ORIGINALS) === 0;
 }
 
-/** A free "<stem> (<label>).<ext>" in $dir, or "(<label> 2)" and so on; the folder is made. */
+/** A free "<stem> (<label>).<ext>" in $dir, or "(<label> 2)" and so on; the folder is made. In
+ *  an Originals folder the name is also not one a photo in the folder above has: a file there
+ *  with a photo's own name is that photo's kept original (pf_kept_info). */
 function pf_free_version_path(string $dir, string $stem, string $label, string $ext): string {
     if (!is_dir($dir)) @mkdir($dir, 0777, true);
+    $home = strcasecmp(basename($dir), PF_ORIGINALS) === 0 ? pf_norm_path(dirname($dir)) : null;
     for ($n = 1; $n < 1000; $n++) {
-        $cand = $dir . '/' . $stem . ($n === 1 ? " ({$label})" : " ({$label} {$n})") . ($ext !== '' ? '.' . $ext : '');
-        if (!file_exists($cand)) return $cand;
+        $name = $stem . ($n === 1 ? " ({$label})" : " ({$label} {$n})") . ($ext !== '' ? '.' . $ext : '');
+        if (!file_exists($dir . '/' . $name) && ($home === null || !file_exists($home . '/' . $name))) return $dir . '/' . $name;
     }
     throw new RuntimeException('Too many versions of this photo already.');
 }
@@ -146,6 +149,9 @@ function pf_kept_info(string $path): ?array {
     $name = pathinfo($p, PATHINFO_FILENAME);
     if (pf_in_originals($p)) {
         $home = pf_norm_path(dirname(dirname($p)));
+        // A photo of the same name above: this is its kept original, even when the photo's own
+        // name has a " (...)" in it (an old "X (enhanced).jpg" promoted to a photo, then replaced).
+        if (is_file($home . '/' . basename($p))) return ['photo_stem' => $home . '/' . $name, 'original' => true];
         if (preg_match('/^(.*) \([^()]*\)$/', $name, $m)) return ['photo_stem' => $home . '/' . $m[1], 'original' => false];
         return ['photo_stem' => $home . '/' . $name, 'original' => true];
     }
