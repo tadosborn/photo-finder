@@ -24,8 +24,17 @@ you can search instantly.
   (signs, documents), plus GPS location, capture date and face names from the photo's own
   metadata (e.g. from digiKam). Switch AI models any time; Photo Finder remembers which model
   described each photo and can re-describe the rest.
+- **Places.** A photo with GPS is named by the town, state and country it was taken in or near
+  ("Loveland, Colorado, United States"), looked up on your PC in a list of towns that comes with
+  Photo Finder (GeoNames). The description says where it was taken, a search for a town, state or
+  country finds it, and the photo view shows the place beside the map link.
+- **Pets.** List your pets in Settings > Pets (name, what each looks like, the year it joined the
+  family). The describing AI names a pet only when the animal in a photo clearly matches it, and
+  only in photos from its years, so "Chester" is in the description and tags and a search for him
+  finds him. Saving the list describes the photos with dogs, cats and the like again.
 - **Embed metadata.** Optionally write the descriptions and tags into the photo files (XMP /
-  IPTC / EXIF) so Windows Explorer, Lightroom, Bridge and others can search them too.
+  IPTC / EXIF) so Windows Explorer, Lightroom, Bridge and others can search them too, with the
+  place (City, State, Country, and as keywords) and the people in it.
 - **Clean up.** Finds blurry, badly exposed, duplicate and small photos for you to review; the
   ones you pick go to the Recycle Bin, or can be fixed in a batch on your PC (remove blur,
   correct colour, enlarge: each fix, and all of them together, saved as copies and reviewed side

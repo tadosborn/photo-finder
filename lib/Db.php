@@ -216,7 +216,11 @@ final class Db {
         // any of the searchable columns we want, drop and recreate it, then repopulate.
         $ftsCols = $pdo->query("PRAGMA table_info(images_fts)")->fetchAll(PDO::FETCH_ASSOC);
         $ftsColNames = array_column($ftsCols, 'name');
-        $required = ['description', 'tags', 'text_in_image', 'faces', 'filename'];
+        // Where it was taken (Places): the town, state and country, looked up from its GPS.
+        foreach (['place_city', 'place_state', 'place_country', 'place_cc', 'place_key'] as $col) {
+            if (!in_array($col, $colNames, true)) $pdo->exec("ALTER TABLE images ADD COLUMN {$col} TEXT");
+        }
+        $required = ['description', 'tags', 'text_in_image', 'faces', 'filename', 'place'];
         $missing = array_diff($required, $ftsColNames);
         if (count($ftsColNames) > 0 && $missing) {
             $pdo->exec('DROP TABLE IF EXISTS images_fts');
@@ -232,6 +236,7 @@ final class Db {
                 text_in_image,
                 faces,
                 filename,
+                place,
                 tokenize = 'porter unicode61'
             )
         SQL);
@@ -242,18 +247,18 @@ final class Db {
                      && (int)$pdo->query("SELECT COUNT(*) FROM images WHERE status='ok'")->fetchColumn() > 0;
         if ($needsReindex) {
             $rows = $pdo->query("SELECT id, COALESCE(description,'') d, COALESCE(tags,'') t,
-                                        COALESCE(text_in_image,'') tx, " . self::FTS_FACES . " f, path
+                                        COALESCE(text_in_image,'') tx, " . self::FTS_FACES . " f, " . self::FTS_PLACE . " pl, path
                                  FROM images WHERE status='ok'")->fetchAll(PDO::FETCH_ASSOC);
             $pdo->beginTransaction();
             $stmt = $pdo->prepare(
-                'INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename)
-                 VALUES (:id, :d, :t, :tx, :f, :fn)'
+                'INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename, place)
+                 VALUES (:id, :d, :t, :tx, :f, :fn, :pl)'
             );
             foreach ($rows as $r) {
                 $stmt->execute([
                     ':id' => $r['id'], ':d' => $r['d'], ':t' => $r['t'],
                     ':tx' => $r['tx'], ':f' => $r['f'],
-                    ':fn' => self::filenameTokens($r['path']),
+                    ':fn' => self::filenameTokens($r['path']), ':pl' => $r['pl'],
                 ]);
             }
             $pdo->commit();
@@ -328,12 +333,8 @@ final class Db {
         try {
             $pdo->prepare('UPDATE images SET id = :n, path = :p WHERE id = :o')->execute([':n' => $newId, ':p' => $newPath, ':o' => $oldId]);
             $pdo->prepare('DELETE FROM images_fts WHERE id = :o')->execute([':o' => $oldId]);
-            $pdo->prepare(
-                "INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename)
-                 SELECT id, COALESCE(description,''), COALESCE(tags,''), COALESCE(text_in_image,''), " . self::FTS_FACES . ", :fn
-                 FROM images WHERE id = :n AND status = 'ok'"
-            )->execute([':n' => $newId, ':fn' => self::filenameTokens($newPath)]);
             $pdo->prepare('UPDATE face SET image_id = :n WHERE image_id = :o')->execute([':n' => $newId, ':o' => $oldId]);
+            self::ftsRefresh($newId, true);
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -379,18 +380,7 @@ final class Db {
                 ':by' => $describedBy,
                 ':id' => $id,
             ]);
-            $fq = $pdo->prepare('SELECT ' . self::FTS_FACES . ' FROM images WHERE id = :id');   // People line + earlier names
-            $fq->execute([':id' => $id]);
-            $faces = (string)$fq->fetchColumn();
-            $pdo->prepare('DELETE FROM images_fts WHERE id = :id')->execute([':id' => $id]);
-            $pathRow = $pdo->prepare('SELECT path FROM images WHERE id = :id');
-            $pathRow->execute([':id' => $id]);
-            $imgPath = (string)$pathRow->fetchColumn();
-            $filename = self::filenameTokens($imgPath);
-            $pdo->prepare(
-                'INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename)
-                 VALUES (:id, :d, :t, :tx, :f, :fn)'
-            )->execute([':id' => $id, ':d' => $description, ':t' => $tags, ':tx' => $textInImage, ':f' => $faces, ':fn' => $filename]);
+            self::ftsRefresh($id);
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -474,16 +464,7 @@ final class Db {
                 $pdo->prepare('UPDATE images SET faces_meta = :m WHERE id = :id')->execute([':m' => implode(', ', $typed), ':id' => $id]);
             }
 
-            $pathRow = $pdo->prepare('SELECT path FROM images WHERE id = :id');
-            $pathRow->execute([':id' => $id]);
-            $imgPath = (string)$pathRow->fetchColumn();
-            $pdo->prepare('DELETE FROM images_fts WHERE id = :id')->execute([':id' => $id]);
-            $pdo->prepare(
-                "INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename)
-                 SELECT id, COALESCE(description,''), COALESCE(tags,''),
-                        COALESCE(text_in_image,''), " . self::FTS_FACES . ", :fn
-                 FROM images WHERE id = :id"
-            )->execute([':id' => $id, ':fn' => self::filenameTokens($imgPath)]);
+            self::ftsRefresh($id);
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -521,22 +502,30 @@ final class Db {
         try {
             $pdo->prepare('UPDATE images SET faces = :f WHERE id = :id')
                 ->execute([':f' => $facesStr, ':id' => $id]);
-            // Rebuild this row's FTS entry using current image columns
-            $pdo->prepare('DELETE FROM images_fts WHERE id = :id')->execute([':id' => $id]);
-            $pathRow = $pdo->prepare('SELECT path FROM images WHERE id = :id');
-            $pathRow->execute([':id' => $id]);
-            $imgPath = (string)$pathRow->fetchColumn();
-            $pdo->prepare(
-                "INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename)
-                 SELECT id, COALESCE(description,''), COALESCE(tags,''),
-                        COALESCE(text_in_image,''), " . self::FTS_FACES . ", :fn
-                 FROM images WHERE id = :id"
-            )->execute([':id' => $id, ':fn' => self::filenameTokens($imgPath)]);
+            self::ftsRefresh($id);
             if ($own) $pdo->commit();
         } catch (Throwable $e) {
             if ($own) $pdo->rollBack();
             throw $e;
         }
+    }
+
+    /** Photo $id's search entry written again from its row: description, tags, text in it, who
+     *  is in it (FTS_FACES), where it was taken (FTS_PLACE) and its file name. $okOnly: only for a
+     *  described photo (status ok); otherwise it is just removed. */
+    public static function ftsRefresh(string $id, bool $okOnly = false): void {
+        $pdo = self::get();
+        $pdo->prepare('DELETE FROM images_fts WHERE id = :id')->execute([':id' => $id]);
+        $pathRow = $pdo->prepare('SELECT path FROM images WHERE id = :id');
+        $pathRow->execute([':id' => $id]);
+        $path = $pathRow->fetchColumn();
+        if ($path === false) return;
+        $pdo->prepare(
+            "INSERT INTO images_fts (id, description, tags, text_in_image, faces, filename, place)
+             SELECT id, COALESCE(description,''), COALESCE(tags,''), COALESCE(text_in_image,''),
+                    " . self::FTS_FACES . ", :fn, " . self::FTS_PLACE . "
+             FROM images WHERE id = :id" . ($okOnly ? " AND status = 'ok'" : '')
+        )->execute([':id' => $id, ':fn' => self::filenameTokens((string)$path)]);
     }
 
     /** A photo queued only to be described again failed: keep its old description (and
@@ -568,7 +557,8 @@ final class Db {
                 SUM(CASE WHEN export_error IS NOT NULL AND export_error != '' AND COALESCE(export_error_acknowledged, 0) = 1 THEN 1 ELSE 0 END) AS export_errors_acknowledged,
                 SUM(CASE WHEN lat IS NOT NULL AND lon IS NOT NULL THEN 1 ELSE 0 END) AS with_location,
                 SUM(CASE WHEN taken_at IS NOT NULL AND taken_at != '' THEN 1 ELSE 0 END) AS with_date,
-                SUM(CASE WHEN status = 'ok' AND gallery_hidden = 0 AND media = 'video' THEN 1 ELSE 0 END) AS videos
+                SUM(CASE WHEN status = 'ok' AND gallery_hidden = 0 AND media = 'video' THEN 1 ELSE 0 END) AS videos,
+                SUM(CASE WHEN place_country IS NOT NULL THEN 1 ELSE 0 END) AS with_place
              FROM images"
         )->fetch(PDO::FETCH_ASSOC) ?: [];
         return [
@@ -583,7 +573,8 @@ final class Db {
             'export_errors_acknowledged' => (int)($row['export_errors_acknowledged'] ?? 0),
             'with_location' => (int)($row['with_location'] ?? 0),
             'with_date' => (int)($row['with_date'] ?? 0),
-            'videos' => (int)($row['videos'] ?? 0),   // videos in the gallery (the header's Videos count)
+            'videos' => (int)($row['videos'] ?? 0),           // videos in the gallery (the header's Videos count)
+            'with_place' => (int)($row['with_place'] ?? 0),   // photos with GPS that Places named
         ];
     }
 
@@ -594,11 +585,15 @@ final class Db {
     public const FTS_FACES = "COALESCE(images.faces, '') || COALESCE((SELECT ' ' || group_concat(a.name, ' ') FROM person_alias a
         WHERE a.person_id IN (SELECT f.person_id FROM face f WHERE f.image_id = images.id AND f.person_id IS NOT NULL)), '')";
 
-    public const EXPORTABLE_SQL =" AND (media <> 'video' OR lower(path) LIKE '%.mp4' OR lower(path) LIKE '%.m4v' OR lower(path) LIKE '%.mov' OR lower(path) LIKE '%.3gp')";
+    /** What a photo's search entry holds for where it was taken: its town, state and country
+     *  (Places), so "Loveland" or "Italy" finds it. An SQL expression over a row of images. */
+    public const FTS_PLACE = "TRIM(COALESCE(images.place_city, '') || ' ' || COALESCE(images.place_state, '') || ' ' || COALESCE(images.place_country, ''))";
+
+    public const EXPORTABLE_SQL = " AND (media <> 'video' OR lower(path) LIKE '%.mp4' OR lower(path) LIKE '%.m4v' OR lower(path) LIKE '%.mov' OR lower(path) LIKE '%.3gp')";
 
     public static function nextExportPending(int $limit): array {
         $stmt = self::get()->prepare(
-            "SELECT id, path, description, tags, text_in_image FROM images
+            "SELECT id, path, description, tags, text_in_image, place_city, place_state, place_country, place_cc FROM images
              WHERE status = 'ok'
                AND (exported_at IS NULL OR exported_at < indexed_at)
                AND (export_error IS NULL OR export_error = '')" . self::EXPORTABLE_SQL . "
@@ -832,7 +827,7 @@ final class Db {
     public static function search(string $query, int $limit = 100, int $offset = 0, string $sort = 'new', int $since = 0, string $only = '', string $media = ''): array {
         $query = trim($query);
         $date = "COALESCE(NULLIF(i.taken_at, ''), NULLIF(i.folder_year, ''))";
-        $cols = "i.id, i.path, i.description, i.tags, i.faces, i.width, i.height, i.lat, i.lon, i.taken_at, i.updated_at, i.fixes, i.media, i.duration, i.vcodec, {$date} AS sort_date";
+        $cols = "i.id, i.path, i.description, i.tags, i.faces, i.width, i.height, i.lat, i.lon, i.taken_at, i.updated_at, i.fixes, i.media, i.duration, i.vcodec, i.place_city, i.place_state, i.place_country, {$date} AS sort_date";
         $order = match ($sort) {
             'old'       => "({$date} IS NULL), {$date} ASC, i.path",
             'folder'    => 'i.path',
@@ -869,7 +864,7 @@ final class Db {
             $order = str_replace('bm25(images_fts)', "({$date} IS NULL), {$date} DESC, i.path", $order);
             $stmt = self::get()->prepare(
                 "SELECT {$cols} FROM images i
-                 WHERE i.status = 'ok' AND i.gallery_hidden = 0{$recent} AND (i.description LIKE :q OR i.tags LIKE :q OR i.text_in_image LIKE :q OR i.faces LIKE :q)
+                 WHERE i.status = 'ok' AND i.gallery_hidden = 0{$recent} AND (i.description LIKE :q OR i.tags LIKE :q OR i.text_in_image LIKE :q OR i.faces LIKE :q OR i.place_city LIKE :q OR i.place_state LIKE :q OR i.place_country LIKE :q)
                  ORDER BY {$order} LIMIT :n OFFSET :o"
             );
             $stmt->bindValue(':q', '%' . $query . '%');

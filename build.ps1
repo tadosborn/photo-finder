@@ -130,6 +130,8 @@ $appFiles = 'index.php', 'api.php', 'file.php', 'thumb.php', 'worker.php', 'guar
             'LICENSE', 'PRIVACY.md', 'THIRD-PARTY-NOTICES.md'
 foreach ($f in $appFiles) { Copy-Item (Join-Path $src $f) (Join-Path $app $f) }
 Copy-Item (Join-Path $src 'lib\*.php') (Join-Path $app 'lib')
+# The place list (lib/Places.php; GeoNames, CC BY 4.0, made by build/build_places.php).
+Copy-Item (Join-Path $src 'lib\places.tsv.gz') (Join-Path $app 'lib')
 
 $phpDir = Join-Path $app 'php'
 Expand-Archive -Path $phpZip -DestinationPath $phpDir

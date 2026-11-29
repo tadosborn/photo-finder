@@ -21,6 +21,11 @@ you choose a cloud option; only photos in the folders you chose are indexed.
   OpenRouter), with your own key: each photo you index is sent to that service, and its
   privacy policy applies.
 
+If a photo has a GPS position, the name of the town, state and country it was taken in or near
+is sent with it (for example "Loveland, Colorado, United States"), so the description can say
+where it was taken; its coordinates are not sent. The place is looked up on your PC, in a list
+of towns that comes with Photo Finder (GeoNames), never with an online service.
+
 Before a photo is sent, it is reduced to at most 1568 pixels on the long side (Settings >
 "Max image dimension sent to the AI"). A video is never sent: four frames from it, put together
 as one picture of the same size, are sent instead (its sound is not). The **Test with a sample picture** button in Settings

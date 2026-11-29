@@ -9,6 +9,8 @@ require_once __DIR__ . '/Faces.php';
 require_once __DIR__ . '/Exif.php';
 require_once __DIR__ . '/Cleanup.php';
 require_once __DIR__ . '/Video.php';
+require_once __DIR__ . '/Places.php';
+require_once __DIR__ . '/Pets.php';
 
 final class Indexer {
     /** How often the worker looks for new photos in the photo folders (Settings > Folders). */
@@ -352,8 +354,14 @@ final class Indexer {
                 $t0 = microtime(true);
                 // A video goes to the AI as one picture of four of its frames (Video::sheet).
                 $prepped = $isVideo ? Video::prepareForApi($id, $path, $maxDim) : Thumb::prepareForApi($path, $maxDim);
-                // Who the user named in it (People): the description uses their names.
-                $analysis = $client->analyzeImage($prepped['bytes'], $isVideo ? [] : Db::peopleForPrompt($id), $isVideo);
+                // Who the user named in it (People) and where it was taken (Places, from its GPS):
+                // the description uses their names and the place.
+                $place = '';
+                try { $place = Places::forPhoto($id); } catch (Throwable $e) { pf_log('  (place not looked up: ' . $e->getMessage() . ')'); }
+                // And the owner's pets that can be in it (Pets, by its year): named only when they match.
+                $pets = [];
+                try { $pets = Pets::forPhoto($id, $settings); } catch (Throwable $e) { pf_log('  (pets not read: ' . $e->getMessage() . ')'); }
+                $analysis = $client->analyzeImage($prepped['bytes'], $isVideo ? [] : Db::peopleForPrompt($id), $isVideo, $place, $pets);
                 if (trim((string)($analysis['description'] ?? '')) === '') {
                     throw new RuntimeException('The AI returned an empty description.');
                 }

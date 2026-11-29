@@ -117,6 +117,11 @@ $apiKeySet = $settings['api_key'] !== '';
   .set-pane textarea { min-height: 70px; }
   .set-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
   .set-row.nowrap { flex-wrap: nowrap; margin-top: 0; }
+  /* Settings > Pets: one row per pet. */
+  .pet-head, .pet-row { display: grid; grid-template-columns: 9em 1fr 7em 7em auto; gap: 6px; align-items: center; }
+  .pet-head { margin-top: 12px; font-size: 12px; color: var(--mute); }
+  .pet-row { margin-top: 6px; }
+  .pet-row input[type=number] { padding: 8px 6px; }
   .set-inline-btn { margin-top: 8px; }
   .set-pane label.set-check.spaced { margin-top: 12px; }
   .set-checks { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
@@ -745,6 +750,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <div class="set-tabs" role="tablist" aria-label="Settings sections">
       <button type="button" role="tab" id="setTab-folders" aria-controls="setPane-folders" aria-selected="true">Photo folders</button>
       <button type="button" role="tab" id="setTab-describe" aria-controls="setPane-describe" aria-selected="false" tabindex="-1">How photos are described</button>
+      <button type="button" role="tab" id="setTab-pets" aria-controls="setPane-pets" aria-selected="false" tabindex="-1">Pets</button>
       <button type="button" role="tab" id="setTab-embed" aria-controls="setPane-embed" aria-selected="false" tabindex="-1">Embed metadata</button>
       <button type="button" role="tab" id="setTab-updates" aria-controls="setPane-updates" aria-selected="false" tabindex="-1">Updates</button>
       <button type="button" role="tab" id="setTab-fixblur" aria-controls="setPane-fixblur" aria-selected="false" tabindex="-1">Fix blur</button>
@@ -867,6 +873,14 @@ $apiKeySet = $settings['api_key'] !== '';
           <div class="hint" id="reindexText" style="margin:0 0 6px;"></div>
           <button type="button" id="reindexBtn">Re-describe them with the current model</button>
         </div>
+      </div>
+
+      <div class="set-pane" role="tabpanel" id="setPane-pets" aria-labelledby="setTab-pets" hidden>
+        <div class="hint first">The describing AI names your pets when it sees them, so their names are in the descriptions and tags, a search for one finds them, and Embed metadata writes them as keywords. Describe each pet so it can be told from other animals (kind, colour, breed, size, markings), and give the year it joined your family: photos from before then never name it, nor from after the year it left. People's face recognition is for human faces; pets are recognised from these descriptions, and only when the animal clearly matches.</div>
+        <div class="pet-head" aria-hidden="true"><span>Name</span><span>What it looks like</span><span>Since (year)</span><span>Until (year)</span><span></span></div>
+        <div id="petRows"></div>
+        <div class="set-row"><button type="button" id="petAddBtn">Add a pet</button><button type="button" id="petSaveBtn" class="primary">Save pets</button></div>
+        <div class="hint" id="petStatus" aria-live="polite"></div>
       </div>
 
       <div class="set-pane" role="tabpanel" id="setPane-embed" aria-labelledby="setTab-embed" hidden>
@@ -1506,7 +1520,7 @@ function setStats(s) {
   }
   if ('with_location' in s) {
     $('#pill-geo .num').textContent = s.with_location;
-    $('#pill-geo').title = `${s.with_location} have GPS, ${s.with_date} have capture date (of ${s.total} total)`;
+    $('#pill-geo').title = `${s.with_location} have GPS` + ('with_place' in s ? ` (${s.with_place} named by place: search a town, state or country)` : '') + `, ${s.with_date} have capture date (of ${s.total} total)`;
   }
   if ('videos' in s) {
     // Videos: the count in the header, and the Photos / Videos switch, once there are any.
@@ -2039,7 +2053,9 @@ function openLightbox(idx) {
   if (r.lat != null && r.lon != null) {
     const lat = (+r.lat).toFixed(6), lon = (+r.lon).toFixed(6);
     const url = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=15/${lat}/${lon}`;
-    where.push(`📍 <a href="${url}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;">${lat}, ${lon}</a>`);
+    // The place (Places: the town, state and country its GPS is in or near), then the map link.
+    const place = [...new Set([r.place_city, r.place_state, r.place_country].filter(Boolean))].join(', ');
+    where.push(`📍 ${place ? escapeHtml(place) + ' · ' : ''}<a href="${url}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;">${lat}, ${lon}</a>`);
   }
   $('#lbWhere').innerHTML = where.join(' · ');
   $('#lbPath').textContent = r.path;
@@ -3050,6 +3066,8 @@ async function videoStatusShow() {
 
 $('#settingsBtn').addEventListener('click', async () => {
   const s = await api('settings_get');
+  petsLoad(s.pets);
+  $('#petStatus').textContent = '';
   $('#photoDirs').value = (s.photo_dirs || []).join('\n');
   $('#excludedDirs').value = (s.excluded_dirs || []).join('\n');
   $('#backend').value = s.backend || 'local';
@@ -3103,6 +3121,60 @@ $('#settingsBtn').addEventListener('click', async () => {
 // Cancel, × and Esc close without saving; the next open reloads the saved settings.
 $('#closeSettings').addEventListener('click', () => $('#settingsDlg').close());
 $('#cancelSettingsBtn').addEventListener('click', () => $('#settingsDlg').close());
+
+// ---- Settings > Pets (lib/Pets.php): the pets the describing AI names when it sees them ----
+function petRow(p = {}) {
+  const row = document.createElement('div');
+  row.className = 'pet-row';
+  const mk = (type, cls, ph, val, label) => {
+    const i = document.createElement('input');
+    i.type = type; i.className = cls; i.placeholder = ph; i.value = val ?? ''; i.setAttribute('aria-label', label);
+    return i;
+  };
+  const name = mk('text', 'pet-name', 'Name', p.name, 'Pet name');
+  name.maxLength = 40;
+  const looks = mk('text', 'pet-looks', 'e.g. white dog, floppy ears', p.looks, 'What it looks like');
+  looks.maxLength = 200;
+  const from = mk('number', 'pet-from', 'e.g. 2016', p.from, 'In photos since (year)');
+  const until = mk('number', 'pet-until', 'optional', p.until, 'In photos until (year), if it is no longer with you');
+  [from, until].forEach(i => { i.min = 1900; i.max = new Date().getFullYear() + 1; });
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.textContent = 'Remove';
+  del.setAttribute('aria-label', 'Remove ' + (p.name || 'this pet'));
+  del.addEventListener('click', () => row.remove());
+  row.append(name, looks, from, until, del);
+  return row;
+}
+function petsLoad(pets) {
+  const box = $('#petRows');
+  box.textContent = '';
+  (pets || []).forEach(p => box.appendChild(petRow(p)));
+  if (!box.children.length) box.appendChild(petRow());
+}
+$('#petAddBtn').addEventListener('click', () => {
+  const r = petRow();
+  $('#petRows').appendChild(r);
+  r.querySelector('input').focus();
+});
+$('#petSaveBtn').addEventListener('click', async () => {
+  const pets = [...$$('#petRows .pet-row')].map(r => ({
+    name: r.querySelector('.pet-name').value, looks: r.querySelector('.pet-looks').value,
+    from: r.querySelector('.pet-from').value, until: r.querySelector('.pet-until').value,
+  })).filter(p => p.name.trim());
+  $('#petSaveBtn').disabled = true;
+  try {
+    const r = await api('pets_save', { body: { pets } });
+    petsLoad(r.pets);
+    if (r.stats) setStats(r.stats);
+    $('#petStatus').textContent = 'Saved. ' + (r.queued
+      ? r.queued.toLocaleString() + (r.queued === 1 ? ' photo that may show one of your animals is' : ' photos that may show one of your animals are') + ' waiting to be described again with the names: click Start indexing.'
+      : 'No photos need describing again.');
+  } catch (e) {
+    $('#petStatus').textContent = e.message;
+  }
+  $('#petSaveBtn').disabled = false;
+});
 
 // Settings tabs (arrow keys move between them, as for any tab list).
 let settingsTab = 'folders';

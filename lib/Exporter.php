@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/util.php';
 require_once __DIR__ . '/Db.php';
+require_once __DIR__ . '/Places.php';
 
 final class Exporter {
     public function __construct(
@@ -102,6 +103,12 @@ final class Exporter {
                 if (strlen($w) >= 3) $tags[] = strtolower($w);
             }
         }
+        // Where it was taken (Places): the town, state and country are keywords too, so Windows
+        // search finds "Loveland" (it does not search the location fields).
+        $city = trim((string)($item['place_city'] ?? ''));
+        $state = trim((string)($item['place_state'] ?? ''));
+        $country = trim((string)($item['place_country'] ?? ''));
+        foreach ([$city, $state, $country] as $pl) if ($pl !== '') $tags[] = $pl;
         $tags = array_values(array_unique(array_map('strval', $tags)));
 
         // Argfile values are one per line, so a newline inside a value would split it.
@@ -138,6 +145,21 @@ final class Exporter {
             }
             $a .= sprintf("-XMP-mwg-rs:RegionInfo={AppliedToDimensions={W=%d,H=%d,Unit=pixel},RegionList=[%s]}\n",
                           (int)$p['width'], (int)$p['height'], implode(',', $list));
+        }
+        if ($country !== '') {
+            // The place fields Lightroom, digiKam, Photoshop and photo sites read (XMP and IPTC),
+            // the same ones Share takes out with the GPS when sharing without the location.
+            $one = static fn(string $v) => trim(preg_replace('/[\r\n]+/', ' ', $v) ?? $v);
+            $cc = strtoupper(trim((string)($item['place_cc'] ?? '')));
+            $iso3 = $cc !== '' ? Places::iso3($cc) : '';
+            $a .= '-XMP-photoshop:City=' . $one($city) . "\n";
+            $a .= '-XMP-photoshop:State=' . $one($state) . "\n";
+            $a .= '-XMP-photoshop:Country=' . $one($country) . "\n";
+            $a .= '-IPTC:City=' . $one($city) . "\n";
+            $a .= '-IPTC:Province-State=' . $one($state) . "\n";
+            $a .= '-IPTC:Country-PrimaryLocationName=' . $one($country) . "\n";
+            if ($cc !== '') $a .= "-XMP-iptcCore:CountryCode={$cc}\n";
+            if ($iso3 !== '') $a .= "-IPTC:Country-PrimaryLocationCode={$iso3}\n";
         }
         return $a . $item['path'] . "\n";
     }

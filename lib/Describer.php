@@ -17,8 +17,10 @@ interface PhotoDescriber {
     /** $people: who is in the photo, left to right, as the user named them in People (null for a
      *  face not named); [] when nobody is named. See Describer::userText().
      *  @return array{description:string,tags:string[],text_in_image:string} */
-    /** $video: the picture is Video::sheet(), four frames from one video in a 2x2 grid. */
-    public function analyzeImage(string $jpegBytes, array $people = [], bool $video = false): array;
+    /** $video: the picture is Video::sheet(), four frames from one video in a 2x2 grid.
+     *  $place: where it was taken, from its GPS (Places::label: "Loveland, Colorado, United
+     *  States"); '' when unknown. */
+    public function analyzeImage(string $jpegBytes, array $people = [], bool $video = false, string $place = '', array $pets = []): array;
 
     /** Stored with each photo so a later switch of model can re-describe only what changed. */
     public function label(): string;
@@ -41,14 +43,35 @@ final class Describer {
     public const VIDEO_TEXT = 'This picture shows four frames from one video, in order: top left, top right, bottom left, bottom right. Catalog the video as a whole (what happens, where, who or what is in it, any text shown in it); do not describe it as a grid, collage or set of frames. Return JSON only.';
 
     /** The request text: with the people the owner named in People (left to right; null = a face
-     *  not named), so the description says "Tad and Jane at the beach", not "a man and a woman". */
-    public static function userText(array $people = [], bool $video = false): string {
-        if ($video) return self::VIDEO_TEXT;
-        if (!array_filter($people, static fn($n) => $n !== null && $n !== '')) return self::USER_TEXT;
-        $list = implode(', ', array_map(static fn($n) => $n === null || $n === '' ? '(someone not named)' : (string)$n, $people));
-        $who = count($people) === 1 ? "The person in this photo, as named by its owner: {$list}."
-                                    : "The people in this photo, as named by its owner, from left to right: {$list}.";
-        return self::USER_TEXT . ' ' . $who . ' Use their names for them in the description and add each name to the tags.';
+     *  not named), so the description says "Tad and Jane at the beach", not "a man and a woman",
+     *  and where it was taken ($place, from its GPS), so it says "at a lake near Loveland,
+     *  Colorado". The place is the nearest town, not a landmark: the AI is told not to make one up. */
+    public static function userText(array $people = [], bool $video = false, string $place = '', array $pets = []): string {
+        $text = $video ? self::VIDEO_TEXT : self::USER_TEXT;
+        if (!$video && array_filter($people, static fn($n) => $n !== null && $n !== '')) {
+            $list = implode(', ', array_map(static fn($n) => $n === null || $n === '' ? '(someone not named)' : (string)$n, $people));
+            $who = count($people) === 1 ? "The person in this photo, as named by its owner: {$list}."
+                                        : "The people in this photo, as named by its owner, from left to right: {$list}.";
+            $text .= ' ' . $who . ' Use their names for them in the description and add each name to the tags.';
+        }
+        $place = trim(preg_replace('/\s+/', ' ', $place) ?? $place);
+        if ($place !== '') {
+            $what = $video ? 'video' : 'photo';
+            $text .= " This {$what} was taken in or near {$place} (from its GPS position). Say where it was taken in the description, naturally,"
+                   . ' and add the town and the state or region to the tags. Do not name a specific landmark, venue or address unless it is clearly visible.';
+        }
+        // The owner's pets that can be in it (Pets::forPhoto: by the photo's year).
+        $list = [];
+        foreach ($pets as $p) {
+            $n = trim(preg_replace('/\s+/', ' ', (string)($p['name'] ?? '')) ?? '');
+            $l = trim(preg_replace('/\s+/', ' ', (string)($p['looks'] ?? '')) ?? '');
+            if ($n !== '') $list[] = $l !== '' ? "{$n} ({$l})" : $n;
+        }
+        if ($list) {
+            $text .= ' The owner\'s pets: ' . implode('; ', $list) . '. If one of these animals is in it and clearly matches its description,'
+                   . ' call it by its name in the description and add the name to the tags. An animal that does not clearly match gets a plain description, not a name.';
+        }
+        return $text;
     }
 
     /** JSON Schema of the answer (used where the backend can enforce it). */

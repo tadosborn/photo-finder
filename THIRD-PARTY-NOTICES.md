@@ -13,6 +13,7 @@ folder (normally `C:\Program Files\Photo Finder`).
 | ExifTool | Phil Harvey | same terms as Perl: Artistic License or GPL | `bin\exiftool_files\LICENSE`, `bin\exiftool_README.txt` |
 | Perl runtime inside the ExifTool Windows package (Strawberry Perl components) | their respective authors | their own licenses | `bin\exiftool_files\Licenses_Strawberry_Perl.zip` |
 | Mozilla CA certificate bundle (`cacert.pem`, via curl.se) | Mozilla | Mozilla Public License 2.0 | header of `php\cacert.pem` |
+| Place names (`lib\places.tsv.gz`): towns of 1,000+ people with their state and country, used to name where a photo was taken. Made from the GeoNames files cities1000, admin1CodesASCII and countryInfo, reduced to each town's name, coordinates, state and country by `build/build_places.php` | GeoNames (https://www.geonames.org/) | Creative Commons Attribution 4.0 | https://creativecommons.org/licenses/by/4.0/ |
 | Inno Setup (the installer engine) | Jordan Russell and Martijn Laan | Inno Setup License | https://jrsoftware.org/files/is/license.txt |
 
 **Not included:**

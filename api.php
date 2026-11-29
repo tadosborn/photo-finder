@@ -121,6 +121,8 @@ try {
             $s['gemini_model'] = Deblur::cloudModel();
             $s['deblur_ready'] = Deblur::isReady();
             $s['deblur_download_mb'] = (int)round(Deblur::packBytes() / 1048576);
+            require_once __DIR__ . '/lib/Pets.php';
+            $s['pets'] = Pets::all($s);
             if (($s['exiftool_path'] ?? '') === '') {
                 $s['exiftool_path_suggested'] = Exporter::autoDetect() ?? '';
             }
@@ -284,6 +286,20 @@ try {
             }
             pf_save_settings($current);
             pf_json(['ok' => true]);
+        }
+        case 'pets_save': {
+            // Settings > Pets: the pets the describing AI names when it sees them (lib/Pets.php).
+            // The photos that may show one of them, or one taken off the list, are described again.
+            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') pf_json(['error' => 'POST required'], 405);
+            require_once __DIR__ . '/lib/Pets.php';
+            $in = pf_input_json();
+            $current = pf_load_settings();
+            $old = Pets::all($current);
+            $new = Pets::clean(is_array($in['pets'] ?? null) ? $in['pets'] : []);
+            $current['pets'] = $new;
+            pf_save_settings($current);
+            $queued = $new == $old ? 0 : Pets::queueAnimalPhotos(array_merge($new, array_udiff($old, $new, static fn($a, $b) => strcmp(mb_strtolower($a['name']), mb_strtolower($b['name'])))));
+            pf_json(['ok' => true, 'pets' => $new, 'queued' => $queued, 'stats' => Db::stats()]);
         }
         case 'version': {
             pf_json(['version' => PF_VERSION, 'installed' => Updater::isInstalled()]);

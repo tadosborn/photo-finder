@@ -49,12 +49,24 @@ try {
 } catch (Throwable $e) {
     log_line('Bringing the names in People up to date failed: ' . $e->getMessage());
 }
+// 1.0.29: where each photo with GPS was taken (Places): town, state and country, looked up on
+// this PC; then searched, shown, embedded and written into its description.
+function name_places(int $max): void {
+    try {
+        $n = Places::fill($max);
+        if ($n) log_line("Places: named where $n " . ($n === 1 ? 'photo was' : 'photos were') . ' taken; they will be described again with the place (Start indexing) and embedded with it.');
+    } catch (Throwable $e) {
+        log_line('Naming places failed: ' . $e->getMessage());
+    }
+}
+name_places(100000);
 
 $idleSleep = 2;
 $lastSettingsLoad = 0;
 $settings = pf_load_settings();
 $consecutiveErrors = 0;
 $lastWatch = 0;
+$lastPlaces = time();
 
 while (true) {
     $now = time();
@@ -80,6 +92,11 @@ while (true) {
         } catch (Throwable $e) {
             log_line('Looking for new photos failed: ' . $e->getMessage());
         }
+    }
+    // Photos whose GPS arrived or changed since: named every minute.
+    if ($now - $lastPlaces >= 60) {
+        $lastPlaces = $now;
+        name_places(500);
     }
 
     $status = Db::workerStatus();
