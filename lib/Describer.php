@@ -68,8 +68,11 @@ final class Describer {
             if ($n !== '') $list[] = $l !== '' ? "{$n} ({$l})" : $n;
         }
         if ($list) {
+            // The decision stays out of the text: an earlier wording got "the cat is not Twister,
+            // so it is described plainly" into a description (1.0.29), which a search then found.
             $text .= ' The owner\'s pets: ' . implode('; ', $list) . '. If one of these animals is in it and clearly matches its description,'
-                   . ' call it by its name in the description and add the name to the tags. An animal that does not clearly match gets a plain description, not a name.';
+                   . ' call it by its name in the description and add the name to the tags. Otherwise describe any animal plainly and do not'
+                   . ' mention these pets or their names at all; never say which pet an animal is or is not.';
         }
         return $text;
     }

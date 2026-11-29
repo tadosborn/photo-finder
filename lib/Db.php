@@ -473,9 +473,15 @@ final class Db {
     }
 
     /** Clear the manual flag so the worker re-indexes the photo next time. */
+    /** Reset to AI: the AI describes it again. A described photo keeps its description (and its
+     *  place in the gallery and search) until the new one is in (queued like a re-describe);
+     *  one that never got one is pending again. */
     public static function resetManualDescription(string $id): void {
         self::get()->prepare(
-            "UPDATE images SET description_manual = 0, status = 'pending' WHERE id = :id"
+            "UPDATE images SET description_manual = 0, error = NULL,
+                redescribe = CASE WHEN status = 'ok' THEN 1 ELSE COALESCE(redescribe, 0) END,
+                status = CASE WHEN status = 'ok' THEN 'ok' ELSE 'pending' END
+             WHERE id = :id"
         )->execute([':id' => $id]);
     }
 
