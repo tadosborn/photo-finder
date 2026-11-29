@@ -101,17 +101,55 @@ $apiKeySet = $settings['api_key'] !== '';
   dialog.slideshow { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; margin: 0; padding: 0; border: 0; background: #000; color: #fff; overflow: hidden; }
   dialog.slideshow::backdrop { background: #000; }
   dialog.slideshow.idle, dialog.slideshow.idle * { cursor: none; }
-  .ss-stage { position: absolute; inset: 0; overflow: hidden; }
-  .ss-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; }
-  .ss-layer img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; }
-  .ss-layer.on { opacity: 1; z-index: 1; }
+  .ss-stage { position: absolute; inset: 0; overflow: hidden; perspective: 1800px; }
+  /* Each transition: a layer's own style is where the next photo starts, .on where it ends,
+     .out where the last one goes. data-t on the dialog names the transition (per photo with
+     Random). Only opacity, transform, clip-path and filter move: the graphics card does them. */
+  .ss-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0;
+    will-change: opacity, transform; backface-visibility: hidden; --d: 1s;
+    transition: opacity var(--d) ease-in-out, transform var(--d) cubic-bezier(.45,.05,.35,1), clip-path var(--d) ease-in-out, filter var(--d) ease-in-out; }
+  .ss-layer img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; will-change: transform; }
+  .ss-layer.on { opacity: 1; z-index: 2; }
+  .ss-layer.out { z-index: 1; }
   .ss-layer.prep { transition: none !important; }
-  dialog.slideshow.t-fade .ss-layer, dialog.slideshow.t-zoom .ss-layer { transition: opacity 1s ease; }
-  dialog.slideshow.t-slide .ss-layer { transition: transform 0.8s ease; transform: translateX(100%); opacity: 1; }
-  dialog.slideshow.t-slide .ss-layer.on { transform: translateX(0); }
-  dialog.slideshow.t-slide .ss-layer.out { transform: translateX(-100%); }
-  dialog.slideshow.t-zoom .ss-layer.on img { animation: ss-zoom var(--ss-zoom, 6s) linear forwards; }
-  @keyframes ss-zoom { from { transform: scale(1); } to { transform: scale(1.12); } }
+  dialog.slideshow[data-t="none"] .ss-layer { transition: none; }
+  /* Fade through black: the last one goes, then the next one comes. */
+  dialog.slideshow[data-t="black"] .ss-layer { --d: 0.6s; }
+  dialog.slideshow[data-t="black"] .ss-layer.on { transition-delay: 0.6s; }
+  /* Slides: the next one pushes the last one out. */
+  dialog.slideshow[data-t^="slide-"] .ss-layer { opacity: 1; }
+  dialog.slideshow[data-t="slide-left"] .ss-layer { transform: translateX(100%); }
+  dialog.slideshow[data-t="slide-right"] .ss-layer { transform: translateX(-100%); }
+  dialog.slideshow[data-t="slide-up"] .ss-layer { transform: translateY(100%); }
+  dialog.slideshow[data-t="slide-down"] .ss-layer { transform: translateY(-100%); }
+  dialog.slideshow[data-t^="slide-"] .ss-layer.on { transform: none; }
+  dialog.slideshow[data-t="slide-left"] .ss-layer.out { transform: translateX(-100%); }
+  dialog.slideshow[data-t="slide-right"] .ss-layer.out { transform: translateX(100%); }
+  dialog.slideshow[data-t="slide-up"] .ss-layer.out { transform: translateY(-100%); }
+  dialog.slideshow[data-t="slide-down"] .ss-layer.out { transform: translateY(100%); }
+  /* Cover, wipe, circle: the next one comes over the last one, which stays put. */
+  dialog.slideshow[data-t="cover"] .ss-layer { opacity: 1; transform: translateX(100%); }
+  dialog.slideshow[data-t="cover"] .ss-layer.on, dialog.slideshow[data-t="cover"] .ss-layer.out { transform: none; }
+  dialog.slideshow[data-t="wipe"] .ss-layer { opacity: 1; clip-path: inset(0 100% 0 0); }
+  dialog.slideshow[data-t="wipe"] .ss-layer.on, dialog.slideshow[data-t="wipe"] .ss-layer.out { clip-path: inset(0 0 0 0); }
+  dialog.slideshow[data-t="circle"] .ss-layer { opacity: 1; clip-path: circle(0% at 50% 50%); }
+  dialog.slideshow[data-t="circle"] .ss-layer.on, dialog.slideshow[data-t="circle"] .ss-layer.out { clip-path: circle(75% at 50% 50%); }
+  /* Zoom in, zoom out, blur: fading while growing, shrinking or coming into focus. */
+  dialog.slideshow[data-t="zoom-in"] .ss-layer { transform: scale(1.3); }
+  dialog.slideshow[data-t="zoom-in"] .ss-layer.out { transform: scale(0.85); }
+  dialog.slideshow[data-t="zoom-out"] .ss-layer { transform: scale(0.7); }
+  dialog.slideshow[data-t="zoom-out"] .ss-layer.out { transform: scale(1.25); }
+  dialog.slideshow[data-t^="zoom-"] .ss-layer.on { transform: none; }
+  dialog.slideshow[data-t="blur"] .ss-layer { filter: blur(28px); }
+  dialog.slideshow[data-t="blur"] .ss-layer.on { filter: none; }
+  /* Flip: the last one turns away, then the next one turns in. */
+  dialog.slideshow[data-t="flip"] .ss-layer { --d: 0.55s; opacity: 1; transform: rotateY(-90deg); }
+  dialog.slideshow[data-t="flip"] .ss-layer.on { transform: none; transition-delay: 0.55s; }
+  dialog.slideshow[data-t="flip"] .ss-layer.out { transform: rotateY(90deg); }
+  /* Ken Burns: a cross-fade, then a slow zoom and pan (a different one each photo) while it shows. */
+  dialog.slideshow[data-t="kenburns"] .ss-layer { --d: 1.4s; }
+  dialog.slideshow[data-t="kenburns"] .ss-layer.on img, dialog.slideshow[data-t="kenburns"] .ss-layer.out img { animation: ss-kb var(--ss-kb, 7s) linear forwards; }
+  @keyframes ss-kb { from { transform: scale(var(--kb-s0, 1)) translate(var(--kb-x0, 0), var(--kb-y0, 0)); } to { transform: scale(var(--kb-s1, 1.15)) translate(var(--kb-x1, 0), var(--kb-y1, 0)); } }
   #ssVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 2; background: #000; }
   .ss-caption { position: absolute; left: 0; right: 0; bottom: 16px; z-index: 3; transition: bottom 0.4s; text-align: center; padding: 10px 24px; font-size: 16px; line-height: 1.4; text-shadow: 0 1px 3px #000; background: linear-gradient(transparent, rgba(0,0,0,0.75) 40%); }
   .ss-caption:empty { display: none; }
@@ -1078,7 +1116,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <button type="button" id="ssNext" title="Next (→)" aria-label="Next">›</button>
     <span class="ss-count" id="ssCount"></span>
     <label>Every <select id="ssDelay" title="How long each photo stays"><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option><option value="8">8 s</option><option value="10">10 s</option><option value="15">15 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">1 min</option></select></label>
-    <label>Transition <select id="ssTrans"><option value="fade">Fade</option><option value="slide">Slide</option><option value="zoom">Slow zoom</option><option value="none">None</option></select></label>
+    <label>Transition <select id="ssTrans"><option value="random">Random</option><option value="fade">Fade</option><option value="black">Fade through black</option><option value="kenburns">Ken Burns (slow zoom and pan)</option><option value="slide-left">Slide left</option><option value="slide-right">Slide right</option><option value="slide-up">Slide up</option><option value="slide-down">Slide down</option><option value="cover">Cover</option><option value="wipe">Wipe</option><option value="circle">Circle</option><option value="zoom-in">Zoom in</option><option value="zoom-out">Zoom out</option><option value="blur">Blur</option><option value="flip">Flip</option><option value="none">None</option></select></label>
     <label>Order <select id="ssOrder"><option value="in">As shown</option><option value="shuffle">Shuffle</option></select></label>
     <label class="ss-check" title="Show each photo's description, place and date (C)"><input type="checkbox" id="ssCaptions"> Captions</label>
     <label class="ss-check" title="Play each video to its end in the slideshow; otherwise videos are left out"><input type="checkbox" id="ssVideos"> Videos</label>
@@ -2772,7 +2810,9 @@ async function ssStart(startId = null) {
   if (!all.length) { toast('No photos to show here.', 'err'); return; }
   ss.all = all;
   $('#ssDelay').value = ssOpt('delay', '5');
-  $('#ssTrans').value = ssOpt('trans', 'fade');
+  // 1.0.32's "slide" and "zoom" are now "Slide left" and "Ken Burns".
+  const tr = { slide: 'slide-left', zoom: 'kenburns' }[ssOpt('trans', 'fade')] || ssOpt('trans', 'fade');
+  $('#ssTrans').value = [...$('#ssTrans').options].some(o => o.value === tr) ? tr : 'fade';
   $('#ssOrder').value = ssOpt('order', 'in');
   $('#ssCaptions').checked = ssOpt('captions', '0') === '1';
   $('#ssVideos').checked = ssOpt('videos', '0') === '1';
@@ -2791,11 +2831,29 @@ async function ssStart(startId = null) {
   ssWake();
   ssShow(ss.i);
 }
+// The transitions (index.php's .ss-layer styles); Random picks one of them for each photo.
+const SS_TRANS = ['fade', 'black', 'kenburns', 'slide-left', 'slide-right', 'slide-up', 'slide-down', 'cover', 'wipe', 'circle', 'zoom-in', 'zoom-out', 'blur', 'flip'];
+function ssTransFor() {
+  const t = $('#ssTrans').value;
+  if (t !== 'random') return t;
+  let pick;
+  do { pick = SS_TRANS[Math.floor(Math.random() * SS_TRANS.length)]; } while (pick === $('#slideDlg').dataset.t && SS_TRANS.length > 1);
+  return pick;
+}
 function ssTransClass() {
   const d = $('#slideDlg');
-  d.classList.remove('t-fade', 't-slide', 't-zoom', 't-none');
-  d.classList.add('t-' + $('#ssTrans').value);
-  d.style.setProperty('--ss-zoom', (+$('#ssDelay').value + 1.5) + 's');
+  if ($('#ssTrans').value !== 'random') d.dataset.t = $('#ssTrans').value;
+  d.style.setProperty('--ss-kb', (+$('#ssDelay').value + 2.5) + 's');   // Ken Burns moves the whole time a photo shows
+}
+// Ken Burns: each photo its own slow move, zooming in or out towards a random side.
+function ssKenBurns(layer) {
+  const r = () => (Math.random() * 6 - 3).toFixed(2) + '%';
+  const zoomIn = Math.random() < 0.5;
+  const s = layer.style;
+  s.setProperty('--kb-s0', zoomIn ? '1' : '1.18');
+  s.setProperty('--kb-s1', zoomIn ? '1.18' : '1');
+  s.setProperty('--kb-x0', r()); s.setProperty('--kb-y0', r());
+  s.setProperty('--kb-x1', r()); s.setProperty('--kb-y1', r());
 }
 function ssCount() {
   $('#ssCount').textContent = (ss.i + 1).toLocaleString() + ' / ' + ss.list.length.toLocaleString();
@@ -2822,13 +2880,26 @@ async function ssCaption(id) {
     c.appendChild(s);
   }
 }
+// A screen-sized copy of the photo (thumb.php?screen=, made once and kept), not the original's
+// megabytes: it loads quickly and fades or zooms smoothly. The original if no copy can be made.
+// The next photos load (and decode) while one shows; the last few stay ready for going back.
+const ssScreen = () => Math.min(3840, Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1)));
+const ssReady = new Map();   // id => Promise(src or null), most recent last
 function ssLoad(id) {
-  return new Promise(res => {
-    const im = new Image();
-    im.onload = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(() => res(im.src));
-    im.onerror = () => res(null);
-    im.src = 'file.php?id=' + encodeURIComponent(id);
+  if (ssReady.has(id)) { const p = ssReady.get(id); ssReady.delete(id); ssReady.set(id, p); return p; }
+  const im = new Image();
+  const p = new Promise(res => {
+    const tryUrl = (url, fallback) => {
+      im.onload = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(() => res(url));
+      im.onerror = () => fallback ? tryUrl(fallback, null) : res(null);
+      im.src = url;
+    };
+    tryUrl('thumb.php?id=' + encodeURIComponent(id) + '&screen=' + ssScreen(), 'file.php?id=' + encodeURIComponent(id));
   });
+  p.im = im;   // kept while in ssReady, so the decoded picture stays ready
+  ssReady.set(id, p);
+  while (ssReady.size > 8) ssReady.delete(ssReady.keys().next().value);
+  return p;
 }
 async function ssShow(i) {
   clearTimeout(ss.timer);
@@ -2858,18 +2929,30 @@ async function ssShow(i) {
   if (!src) { ss.timer = setTimeout(() => ssShow(ss.i + 1), 300); return; }   // could not be loaded (moved, offline): skip it
   v.pause(); v.removeAttribute('src'); v.hidden = true;
   const out = ss.cur, inc = out === $('#ssA') ? $('#ssB') : $('#ssA');
+  const dlg = $('#slideDlg');
+  dlg.dataset.t = ssTransFor();
   inc.classList.add('prep');
   inc.classList.remove('on', 'out');
-  inc.querySelector('img').src = src;
+  const img = inc.querySelector('img');
+  img.src = src;
+  if (img.decode) await img.decode().catch(() => {});   // decoded before it moves: no stutter
+  if (seq !== ss.seq) return;
+  if (dlg.dataset.t === 'kenburns') ssKenBurns(inc);
   void inc.offsetWidth;           // the starting place, without a transition
-  inc.classList.remove('prep');
-  inc.classList.add('on');
-  if (out) { out.classList.remove('on'); out.classList.add('out'); }
+  // Next frame: the start is painted, then the move to the end is one smooth transition.
+  requestAnimationFrame(() => {
+    if (seq !== ss.seq) return;
+    inc.classList.remove('prep');
+    inc.classList.add('on');
+    if (out) { out.classList.remove('on'); out.classList.add('out'); }
+  });
   ss.cur = inc;
   ssCaption(item.id);
-  // The next photo loads meanwhile, so the change is on time.
-  const nxt = ss.list[(ss.i + 1) % ss.list.length];
-  if (nxt && nxt.media !== 'video') ssLoad(nxt.id);
+  // The next two photos load meanwhile, so each change is on time.
+  for (const k of [1, 2]) {
+    const nxt = ss.list[(ss.i + k) % ss.list.length];
+    if (nxt && nxt.media !== 'video') ssLoad(nxt.id);
+  }
   if (ss.playing) ss.timer = setTimeout(() => ssShow(ss.i + 1), +$('#ssDelay').value * 1000);
 }
 function ssToggle() {
@@ -2896,10 +2979,17 @@ function ssWake() {
     ssPlaceCaption();
   }, 3000);
 }
+// The page goes full screen, with the slideshow over it: browsers refuse full screen to a <dialog>
+// itself ("Dialog elements are invalid"), which is why 1.0.32's button did nothing.
 function ssFull() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  else $('#slideDlg').requestFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen().catch(e => toast('Full screen is not available here: ' + e.message, 'err'));
 }
+document.addEventListener('fullscreenchange', () => {
+  $('#ssFull').textContent = document.fullscreenElement ? '⛶ Exit full screen' : '⛶ Full screen';
+  $('#ssFull').title = (document.fullscreenElement ? 'Exit full screen' : 'Full screen') + ' (F)';
+  if ($('#slideDlg').open) { ssPlaceCaption(); $('#slideDlg').focus(); }
+});
 $('#slideBtn').addEventListener('click', () => ssStart());
 $('#lbSlideBtn').addEventListener('click', () => { const r = lastResults[lbIndex]; ssStart(r ? r.id : null); });
 $('#ssPrev').addEventListener('click', () => ssShow(ss.i - 1));
@@ -2913,6 +3003,9 @@ $('#ssOrder').addEventListener('change', () => { ssSave(); ssOrderList(ss.list[s
 $('#ssVideos').addEventListener('change', () => { ssSave(); const id = ss.list[ss.i]?.id; ssOrderList(id); if (!ss.list.length) { $('#ssVideos').checked = true; ssSave(); ssOrderList(id); } ssCount(); if (ss.list[ss.i]?.id !== id) ssShow(ss.i); });
 $('#ssCaptions').addEventListener('change', () => { ssSave(); const it = ss.list[ss.i]; if (it) ssCaption(it.id); });
 $('#slideDlg').addEventListener('mousemove', ssWake);
+// After a choice in a menu or tick box, back to the slideshow, so the controls can hide again
+// and the arrow keys move photos (not the menu).
+$('#ssBar').addEventListener('change', () => setTimeout(() => { if ($('#slideDlg').open) { $('#slideDlg').focus(); ssWake(); } }, 0));
 // After a click on a control button, Space is pause again (not that button).
 $('#ssBar').addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { if ($('#slideDlg').open) $('#slideDlg').focus(); }, 0); });
 $('#slideDlg').addEventListener('click', e => { if (e.target.closest('.ss-stage')) ssToggle(); ssWake(); });

@@ -37,7 +37,9 @@ if (($row['media'] ?? 'photo') === 'video' || Video::isVideo($row['path'])) {
     exit;
 }
 
-$thumb = Thumb::ensureThumb($id, $row['path']);
+// ?screen=<px>: a copy the size of the screen (the slideshow), not the gallery thumbnail.
+$side = (int)($_GET['screen'] ?? 0);
+$thumb = $side > 0 ? Thumb::ensureScreen($id, $row['path'], min(3840, $side)) : Thumb::ensureThumb($id, $row['path']);
 if (!$thumb) { http_response_code(500); exit; }
 
 header('Content-Type: image/jpeg');

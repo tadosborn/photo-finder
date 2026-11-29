@@ -64,6 +64,69 @@ final class Thumb {
         }
     }
 
+    /** Screen-sized copies (the slideshow): the long side in one of these sizes. */
+    public const SCREEN_SIZES = [1280, 1920, 2560, 3840];
+
+    /** A copy of photo $id ($absPath) for a screen $side pixels wide (rounded up to a SCREEN_SIZES
+     *  size), made once and kept in PF_DATA/screen/<size>/ until the photo changes: a slideshow
+     *  then loads a few hundred KB instead of the original's megabytes, and fades and zooms it
+     *  smoothly. Never larger than the photo. Null if it cannot be read. */
+    public static function ensureScreen(string $id, string $absPath, int $side): ?string {
+        $size = self::SCREEN_SIZES[count(self::SCREEN_SIZES) - 1];
+        foreach (self::SCREEN_SIZES as $s) if ($s >= $side) { $size = $s; break; }
+        $dir = PF_DATA . '/screen/' . $size;
+        $path = $dir . '/' . $id . '.jpg';
+        if (is_file($path) && filemtime($path) >= filemtime($absPath)) return $path;
+        if (!is_dir($dir)) @mkdir($dir, 0777, true);
+        try {
+            $info = @getimagesize($absPath);
+            if (!$info) return null;
+            $im = self::loadGd($absPath, $info[2]);
+            if (!$im) return null;
+            $im = self::applyOrientation($im, $absPath);
+            [$w, $h] = [imagesx($im), imagesy($im)];
+            $ratio = min(1.0, $size / max($w, $h));
+            $nw = max(1, (int)round($w * $ratio));
+            $nh = max(1, (int)round($h * $ratio));
+            if ($ratio < 1.0) {
+                $out = imagecreatetruecolor($nw, $nh);
+                imagecopyresampled($out, $im, 0, 0, 0, 0, $nw, $nh, $w, $h);
+                imagedestroy($im);
+                $im = $out;
+            }
+            $tmp = $path . '.' . getmypid() . '.tmp';
+            imagejpeg($im, $tmp, 85);
+            imagedestroy($im);
+            @rename($tmp, $path);
+            if (mt_rand(1, 50) === 1) self::pruneScreen();
+            return is_file($path) ? $path : null;
+        } catch (Throwable $e) {
+            return null;
+        }
+    }
+
+    /** At most this much disk for screen-sized copies; the least recently made go first. */
+    public const SCREEN_CACHE_BYTES = 1_073_741_824;
+
+    /** Keeps PF_DATA/screen under SCREEN_CACHE_BYTES (a slideshow of a whole library would
+     *  otherwise keep a copy of every photo). */
+    public static function pruneScreen(): void {
+        $files = [];
+        $total = 0;
+        foreach (glob(PF_DATA . '/screen/*/*.jpg') ?: [] as $f) {
+            $s = @stat($f);
+            if (!$s) continue;
+            $files[] = [$s['mtime'], $s['size'], $f];
+            $total += $s['size'];
+        }
+        if ($total <= self::SCREEN_CACHE_BYTES) return;
+        sort($files);
+        foreach ($files as [, $size, $f]) {
+            if ($total <= self::SCREEN_CACHE_BYTES * 0.8) break;
+            if (@unlink($f)) $total -= $size;
+        }
+    }
+
     /** The most memory one photo may take to decode: 2 GiB = about 260 megapixels. */
     public const MAX_DECODE_BYTES = 2_147_483_648;
 
