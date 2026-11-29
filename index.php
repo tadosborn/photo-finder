@@ -138,8 +138,9 @@ $apiKeySet = $settings['api_key'] !== '';
   dialog.lightbox::backdrop { background: rgba(0,0,0,0.95); }
   dialog.lightbox img { max-width: 100vw; max-height: 100vh; object-fit: contain; cursor: zoom-out; }
   dialog.lightbox img.lb-pending { visibility: hidden; }
-  /* A video sits above the description so its own controls are not under it. */
-  dialog.lightbox video { max-width: 100vw; max-height: calc(100vh - 230px); align-self: flex-start; margin-top: 60px; background: #000; outline: none; }
+  /* A video fills the space above the description (small old clips too, as a player would) so
+     its own controls are not under the description. */
+  dialog.lightbox video { width: 100vw; height: calc(100vh - 280px); align-self: flex-start; margin-top: 56px; object-fit: contain; background: transparent; outline: none; }
   .card .vid-badge { position: absolute; left: 6px; bottom: 6px; background: rgba(0,0,0,0.85); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; pointer-events: none; }
   dialog.lightbox .lb-status { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #fff; background: rgba(0,0,0,0.75); padding: 10px 16px; border-radius: 8px; font-size: 14px; display: none; pointer-events: none; }
   dialog.lightbox .lb-status.show { display: block; }
@@ -1910,6 +1911,16 @@ function lbStopVideo() {
   v.hidden = true;
   $('#lightbox').classList.remove('is-video');
 }
+// The video takes the room above the description, which grows as its details load (lbLoadDetails).
+function lbFitVideo() {
+  const v = $('#lbVideo');
+  if (v.hidden) return;
+  const metaTop = document.querySelector('#lightbox .lb-meta').getBoundingClientRect().top;
+  v.style.height = Math.max(160, Math.floor(metaTop - v.getBoundingClientRect().top - 8)) + 'px';
+}
+new ResizeObserver(lbFitVideo).observe(document.querySelector('#lightbox .lb-meta'));
+window.addEventListener('resize', lbFitVideo);
+
 async function lbShowVideo(r) {
   const v = $('#lbVideo'), img = $('#lbImg');
   lbSeq++;   // drop late answers for the photo shown before
@@ -1919,6 +1930,7 @@ async function lbShowVideo(r) {
   img.removeAttribute('src');
   $('#lightbox').classList.add('is-video');
   v.hidden = false;
+  lbFitVideo();
   v.poster = 'thumb.php?id=' + r.id + '&poster=1';
   v.dataset.copy = '';
   lbStatus('');
