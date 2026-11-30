@@ -835,8 +835,24 @@ final class Deblur {
     private static function batchCancelFile(): string { return self::dir() . '/batch.cancel'; }
     private static function batchWorkDir(): string { return self::dir() . '/batch-work'; }
 
-    public static function batchStatus(): ?array {
-        $b = json_decode((string)@file_get_contents(self::batchFile()), true);
+    /** Earlier batches (1.0.39): when a new batch starts, the last one goes to batches/<id>.json and
+     *  its review decisions to batches/<id>.replaced.json, so Queue lists it and it can still be
+     *  reviewed. The newest BATCH_HISTORY are kept. queue-cleared.json: what was cleared from Queue's
+     *  lists (the photos and their versions are not touched). */
+    private const BATCH_HISTORY = 20;
+    private static function batchesDir(): string { return self::dir() . '/batches'; }
+    private static function clearedFile(): string { return self::dir() . '/queue-cleared.json'; }
+    private static function validBatchId(string $id): bool { return (bool)preg_match('/^[a-f0-9]{8}$/', $id); }
+
+    /** The current batch, or ($id) an earlier one; null when there is none. */
+    public static function batchStatus(?string $id = null): ?array {
+        $cur = json_decode((string)@file_get_contents(self::batchFile()), true);
+        if ($id !== null && $id !== '' && (!is_array($cur) || ($cur['id'] ?? '') !== $id)) {
+            if (!self::validBatchId($id)) return null;
+            $old = json_decode((string)@file_get_contents(self::batchesDir() . "/$id.json"), true);
+            return is_array($old) ? $old + ['cancelling' => false] : null;
+        }
+        $b = $cur;
         if (!is_array($b)) return null;
         // The runner writes at least every few seconds while it works (a step on this PC reports
         // every tile); one that has been silent for five minutes is gone.
@@ -888,6 +904,7 @@ final class Deblur {
             throw new RuntimeException($already ? 'Every selected photo was already fixed this way by an earlier batch.' : 'None of the selected photos can be fixed.');
         }
         @unlink(self::batchCancelFile());
+        self::batchArchive();   // the last batch stays in Queue's "Earlier batches", reviewable
         $b = ['id' => bin2hex(random_bytes(4)), 'steps' => $steps, 'engine' => $engine, 'fal' => $fal, 'ai' => $ai, 'auto' => $ai && $auto, 'state' => 'running', 'items' => $items, 'already' => $already,
               'current' => -1, 'started' => time(), 'updated' => time()];
         self::writeJson(self::batchFile(), $b);
@@ -1323,9 +1340,34 @@ final class Deblur {
 
     private static function batchReplacedFile(): string { return self::dir() . '/batch-replaced.json'; }
 
+    /** Where batch $batchId's review decisions are: batch-replaced.json for the current batch,
+     *  batches/<id>.replaced.json for an earlier one. */
+    private static function replacedFileFor(string $batchId): string {
+        $cur = json_decode((string)@file_get_contents(self::batchFile()), true);
+        return is_array($cur) && ($cur['id'] ?? '') === $batchId ? self::batchReplacedFile() : self::batchesDir() . "/$batchId.replaced.json";
+    }
+
+    /** The current batch and its decisions into batches/, before a new batch replaces them. */
+    private static function batchArchive(): void {
+        $b = self::batchStatus();
+        if (!$b || !self::validBatchId((string)($b['id'] ?? ''))) return;
+        $dir = self::batchesDir();
+        if (!is_dir($dir)) @mkdir($dir, 0777, true);
+        unset($b['cancelling']);
+        self::writeJson("$dir/{$b['id']}.json", $b);
+        $r = json_decode((string)@file_get_contents(self::batchReplacedFile()), true);
+        if (is_array($r) && ($r['batch'] ?? '') === $b['id']) self::writeJson("$dir/{$b['id']}.replaced.json", $r);
+        $files = array_filter(glob("$dir/*.json") ?: [], fn($p) => preg_match('/^[a-f0-9]{8}\.json$/', basename($p)));
+        usort($files, fn($x, $y) => filemtime($y) <=> filemtime($x));
+        foreach (array_slice($files, self::BATCH_HISTORY) as $old) {
+            @unlink($old);
+            @unlink(substr($old, 0, -5) . '.replaced.json');
+        }
+    }
+
     /** Photos of batch $batchId already replaced from the review page: id => [kind, name, at]. */
     private static function batchReplaced(string $batchId): array {
-        $r = json_decode((string)@file_get_contents(self::batchReplacedFile()), true);
+        $r = json_decode((string)@file_get_contents(self::replacedFileFor($batchId)), true);
         return is_array($r) && ($r['batch'] ?? '') === $batchId && is_array($r['items'] ?? null) ? $r['items'] : [];
     }
 
@@ -1369,13 +1411,13 @@ final class Deblur {
 
     /** Photos of batch $batchId the user decided to keep as they were: id => time. */
     private static function batchKept(string $batchId): array {
-        $r = json_decode((string)@file_get_contents(self::batchReplacedFile()), true);
+        $r = json_decode((string)@file_get_contents(self::replacedFileFor($batchId)), true);
         return is_array($r) && ($r['batch'] ?? '') === $batchId && is_array($r['kept'] ?? null) ? $r['kept'] : [];
     }
 
     /** Photos $ids of the current batch keep their originals: off the review list. */
-    public static function batchKeep(array $ids): array {
-        $b = self::batchStatus();
+    public static function batchKeep(array $ids, ?string $batchId = null): array {
+        $b = self::batchStatus($batchId);
         if (!$b) throw new RuntimeException('There is no batch to review.');
         $kept = self::batchKept((string)$b['id']);
         $replaced = self::batchReplaced((string)$b['id']);
@@ -1387,15 +1429,15 @@ final class Deblur {
             $kept[$id] = time();
             $n++;
         }
-        self::writeJson(self::batchReplacedFile(), ['batch' => $b['id'], 'items' => $replaced, 'kept' => $kept]);
+        self::writeJson(self::replacedFileFor((string)$b['id']), ['batch' => $b['id'], 'items' => $replaced, 'kept' => $kept]);
         return ['kept' => $n];
     }
 
     /** The finished photos of the current batch, $per at a time, each with its versions: the ones
      *  still waiting for a decision, or ($all) every one. With the AI's pick for every waiting photo
      *  (all pages), so they can all be chosen at once. */
-    public static function batchReview(int $page, int $per = 40, bool $all = false): array {
-        $b = self::batchStatus();
+    public static function batchReview(int $page, int $per = 40, bool $all = false, ?string $batchId = null): array {
+        $b = self::batchStatus($batchId);
         if (!$b) return ['items' => [], 'total' => 0, 'page' => 0, 'per' => $per, 'pending' => 0, 'resolved' => 0, 'ai_picks' => [], 'pending_ids' => []];
         $replaced = self::batchReplaced((string)$b['id']);
         $kept = self::batchKept((string)$b['id']);
@@ -1438,7 +1480,7 @@ final class Deblur {
                         'versions' => $vs, 'ai' => $it['ai'] ?? null, 'replaced' => $replaced[(string)$it['id']] ?? null,
                         'kept' => isset($kept[(string)$it['id']])];
         }
-        return ['batch' => ['id' => $b['id'], 'steps' => $b['steps'], 'state' => $b['state']], 'items' => $items,
+        return ['batch' => ['id' => $b['id'], 'steps' => $b['steps'], 'state' => $b['state'], 'started' => (int)($b['started'] ?? 0)], 'items' => $items,
                 'total' => count($done), 'page' => $page, 'per' => $per, 'replaced' => count($replaced), 'kept' => count($kept),
                 'pending' => count($pending), 'resolved' => count($finished) - count($pending),
                 'ai_picks' => $picks, 'pending_ids' => array_map(static fn($i) => (string)$i['id'], $pending)];
@@ -1446,8 +1488,8 @@ final class Deblur {
 
     /** Replace each chosen original ([['id' => .., 'kind' => ..], ...]) with that version, as
      *  "Replace the original" does for one photo. Returns one result per choice. */
-    public static function batchReplace(array $choices): array {
-        $b = self::batchStatus();
+    public static function batchReplace(array $choices, ?string $batchId = null): array {
+        $b = self::batchStatus($batchId);
         if (!$b) throw new RuntimeException('There is no batch to review.');
         $roots = pf_load_settings()['photo_dirs'] ?? [];
         $rep = self::batchReplaced((string)$b['id']);
@@ -1469,7 +1511,7 @@ final class Deblur {
                 $results[] = ['id' => $id, 'ok' => false, 'error' => $e->getMessage()];
             }
         }
-        self::writeJson(self::batchReplacedFile(), ['batch' => $b['id'], 'items' => $rep, 'kept' => self::batchKept((string)$b['id'])]);
+        self::writeJson(self::replacedFileFor((string)$b['id']), ['batch' => $b['id'], 'items' => $rep, 'kept' => self::batchKept((string)$b['id'])]);
         return ['results' => $results, 'stats' => Db::stats()];
     }
 
@@ -1541,7 +1583,66 @@ final class Deblur {
         usort($jobs, fn($a, $b) => [$b['active'], $b['updated']] <=> [$a['active'], $a['updated']]);
         $batch = self::batchStatus();
         $active = count(array_filter($jobs, fn($j) => $j['active'])) + ($batch && ($batch['state'] ?? '') === 'running' ? 1 : 0);
-        return ['jobs' => array_slice($jobs, 0, 100), 'batch' => $batch, 'active' => $active];
+        // Cleared from the lists (queueClear): a job until it changes again; a finished batch for good.
+        $cl = self::cleared();
+        $jobs = array_values(array_filter($jobs, fn($j) => $j['active'] || ($cl['jobs'][$j['id'] . '-' . $j['kind']] ?? 0) < $j['updated']));
+        if ($batch && ($batch['state'] ?? '') !== 'running' && in_array((string)$batch['id'], $cl['batches'], true)) $batch = null;
+        // Earlier batches, newest first: a summary each (Review opens one with batch_review&batch=<id>).
+        $history = [];
+        foreach (glob(self::batchesDir() . '/*.json') ?: [] as $f) {
+            if (!preg_match('/^([a-f0-9]{8})\.json$/', basename($f), $m) || in_array($m[1], $cl['batches'], true)) continue;
+            $b = json_decode((string)@file_get_contents($f), true);
+            if (!is_array($b) || ($batch && ($batch['id'] ?? '') === $m[1])) continue;
+            $count = array_count_values(array_map(fn($i) => (string)($i['state'] ?? ''), $b['items'] ?? []));
+            $replaced = self::batchReplaced($m[1]);
+            $kept = self::batchKept($m[1]);
+            $waiting = 0;
+            foreach ($b['items'] ?? [] as $i) {
+                $iid = (string)($i['id'] ?? '');
+                if (($i['state'] ?? '') === 'done' && !empty($i['versions']) && !isset($replaced[$iid]) && !isset($kept[$iid])) $waiting++;
+            }
+            $history[] = ['id' => $m[1], 'steps' => $b['steps'] ?? [], 'engine' => $b['engine'] ?? 'local', 'fal' => $b['fal'] ?? [],
+                          'state' => $b['state'] ?? '', 'started' => (int)($b['started'] ?? 0), 'finished' => (int)($b['finished'] ?? $b['updated'] ?? 0),
+                          'done' => (int)($count['done'] ?? 0), 'skipped' => (int)($count['skipped'] ?? 0), 'error' => (int)($count['error'] ?? 0),
+                          'not_done' => (int)($count['cancelled'] ?? 0) + (int)($count['queued'] ?? 0),
+                          'replaced' => count($replaced), 'kept' => count($kept), 'waiting' => $waiting];
+        }
+        usort($history, fn($a, $b) => $b['started'] <=> $a['started']);
+        return ['jobs' => array_slice($jobs, 0, 100), 'batch' => $batch, 'history' => $history, 'active' => $active];
+    }
+
+    /** What Queue's lists leave out: ['jobs' => ["<id>-<kind>" => when cleared], 'batches' => [ids]]. */
+    private static function cleared(): array {
+        $c = json_decode((string)@file_get_contents(self::clearedFile()), true);
+        return ['jobs' => is_array($c['jobs'] ?? null) ? $c['jobs'] : [], 'batches' => array_values(array_map('strval', (array)($c['batches'] ?? [])))];
+    }
+
+    /** Clear from Queue's lists (the photos and their versions are not touched): ['batch' => id] a
+     *  finished batch (current or earlier); ['job' => ['id', 'kind']] one finished photo job;
+     *  ['jobs' => 'finished'] every finished photo job. Returns queue(). */
+    public static function queueClear(array $in): array {
+        $c = self::cleared();
+        $now = time();
+        if (isset($in['batch'])) {
+            $id = (string)$in['batch'];
+            if (!self::validBatchId($id)) throw new InvalidArgumentException('Unknown batch.');
+            $b = self::batchStatus($id);
+            if ($b && ($b['state'] ?? '') === 'running') throw new RuntimeException('That batch is still running: stop it first.');
+            if (!in_array($id, $c['batches'], true)) $c['batches'][] = $id;
+        } elseif (isset($in['job']) && is_array($in['job'])) {
+            $id = (string)preg_replace('/[^a-f0-9]/', '', (string)($in['job']['id'] ?? ''));
+            $kind = (string)($in['job']['kind'] ?? '');
+            if ($id === '' || !in_array($kind, self::KINDS, true)) throw new InvalidArgumentException('Unknown job.');
+            $c['jobs']["$id-$kind"] = $now;
+        } elseif (($in['jobs'] ?? '') === 'finished') {
+            foreach (self::queue()['jobs'] as $j) if (!$j['active']) $c['jobs'][$j['id'] . '-' . $j['kind']] = $now;
+        } else {
+            throw new InvalidArgumentException('Nothing to clear.');
+        }
+        // Entries for jobs older than a day no longer matter (queue() lists a day back).
+        $c['jobs'] = array_filter($c['jobs'], fn($t) => $t > $now - 3 * 86400);
+        self::writeJson(self::clearedFile(), $c);
+        return self::queue();
     }
 
     // ---- Helpers ----

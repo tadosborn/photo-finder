@@ -548,11 +548,15 @@ $apiKeySet = $settings['api_key'] !== '';
   .q-actions { margin: 6px 0 8px; }
   .q-actions button[hidden] { display: none; }
   .q-list { display: flex; flex-direction: column; gap: 3px; }
-  .q-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 6px; background: var(--panel2); font-size: 13px; }
+  .q-h { display: flex; align-items: center; gap: 10px; }
+  .q-h button { margin-left: auto; font-size: 12px; font-weight: normal; padding: 2px 10px; }
+  .q-h button[hidden] { display: none; }
+  .q-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto auto; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 6px; background: var(--panel2); font-size: 13px; }
   .q-row .q-name, .q-row .q-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .q-row .q-what { color: var(--mute); }
   .q-row.err .q-what { color: var(--err-text); }
   .q-row button { font-size: 12px; padding: 3px 10px; }
+  .q-row button.q-x { padding: 3px 8px; }
   .q-badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--primary-bg); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
   .q-badge[hidden] { display: none; }
   dialog.batch { width: min(560px, 94vw); padding: 16px 18px; }
@@ -1349,11 +1353,15 @@ $apiKeySet = $settings['api_key'] !== '';
       <div class="q-line" id="qBatchLine"></div>
       <progress id="qBatchProg" max="100" value="0" aria-label="Batch progress"></progress>
       <div class="q-line q-mute" id="qBatchCounts"></div>
-      <div class="q-actions"><button type="button" id="qReviewBtn">Review all results</button> <button type="button" id="qStopBtn">Stop the batch</button></div>
+      <div class="q-actions"><button type="button" id="qReviewBtn">Review all results</button> <button type="button" id="qStopBtn">Stop the batch</button> <button type="button" id="qClearBatchBtn" title="Take this finished batch off the list. The photos and their versions stay, and Compare still shows them.">Clear from the list</button></div>
       <div class="q-list" id="qBatchList"></div>
     </section>
+    <section class="q-sec" id="qHist" hidden>
+      <h3>Earlier batches</h3>
+      <div class="q-list" id="qHistList"></div>
+    </section>
     <section class="q-sec">
-      <h3>Single photos (Fix blur, Enlarge)</h3>
+      <h3 class="q-h">Single photos (Fix blur, Enlarge) <button type="button" id="qClearJobsBtn" title="Take every finished photo off this list. The photos and their saved copies stay.">Clear finished</button></h3>
       <div class="q-list" id="qJobs"></div>
     </section>
     <section class="q-sec">
@@ -5604,9 +5612,9 @@ const QJ_KIND = { local: 'Fix blur on this PC', cloud: 'Fix blur with cloud AI',
                   up_local: 'Enlarge on this PC', up_cloud: 'Enlarge with cloud AI',
                   seedvr: 'Fix blur with SeedVR2 (fal.ai)', topaz: 'Fix blur with Topaz Recover (fal.ai)' };
 const QB_STEP = { deblur: 'remove blur', color: 'correct colour', enlarge: 'enlarge small photos' };
-const qs = { timer: null, stopArmed: false, lastBatch: '' };
+const qs = { timer: null, stopArmed: false, lastBatch: '', batchId: '' };
 
-function qRow(name, title, what, err, btnText, onClick) {
+function qRow(name, title, what, err, btnText, onClick, onClear) {
   const row = document.createElement('div');
   row.className = 'q-row' + (err ? ' err' : '');
   const a = document.createElement('span');
@@ -5628,8 +5636,27 @@ function qRow(name, title, what, err, btnText, onClick) {
   } else {
     row.appendChild(document.createElement('span'));
   }
+  // × takes a finished line off the list (Deblur::queueClear); the photo and its versions stay.
+  if (onClear) {
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'q-x';
+    x.textContent = '×';
+    x.title = 'Remove from the list (the photo and its versions stay)';
+    x.setAttribute('aria-label', 'Remove from the list: ' + name);
+    x.addEventListener('click', onClear);
+    row.appendChild(x);
+  } else {
+    row.appendChild(document.createElement('span'));
+  }
   return row;
 }
+async function qClear(body) {
+  try { await api('queue_clear', { body }); } catch (e) { toast(e.message, 'err'); }
+  qTick();
+}
+const QB_ENGINE = { local: 'This PC', quick: 'Quick', cloud: 'Cloud AI only', chain: 'This PC, then cloud AI' };
+const qWhen = t => t ? new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 
 function qJobText(j) {
   const cloud = j.kind === 'cloud' || j.kind === 'chain' || j.kind === 'up_cloud';
@@ -5671,7 +5698,9 @@ function qRender(d) {
   $('#qSub').textContent = d.active ? `${d.active} in progress` : 'Nothing in progress';
   const b = d.batch;
   $('#qBatch').hidden = !b;
+  qs.batchId = b ? b.id : '';
   if (b) {
+    $('#qClearBatchBtn').hidden = b.state === 'running';
     const t = qBatchText(b);
     $('#qBatchLine').textContent = t.line;
     $('#qBatchProg').hidden = b.state !== 'running';
@@ -5707,10 +5736,25 @@ function qRender(d) {
       list.appendChild(more);
     }
   }
+  // Earlier batches (Deblur::batchArchive), newest first: each can still be reviewed, or cleared.
+  const hist = d.history || [];
+  $('#qHist').hidden = !hist.length;
+  const hl = $('#qHistList');
+  hl.textContent = '';
+  hist.forEach(h => {
+    const steps = (h.steps || []).map(s => QB_STEP[s] || s).join(', ');
+    const what = `${QB_ENGINE[h.engine] || h.engine}: ${steps}. ${h.done.toLocaleString()} fixed`
+      + (h.skipped ? `, ${h.skipped} unchanged` : '') + (h.error ? `, ${h.error} failed` : '') + (h.not_done ? `, ${h.not_done} not done` : '')
+      + (h.replaced ? `; ${h.replaced} replaced` : '') + (h.waiting ? `; ${h.waiting} waiting for your choice` : '') + '.';
+    hl.appendChild(qRow(qWhen(h.started), 'Batch started ' + qWhen(h.started), what, false, h.done ? 'Review' : '',
+      () => rvOpen(h.id, h.started), () => qClear({ batch: h.id })));
+  });
   const jobs = $('#qJobs');
   jobs.textContent = '';
   (d.jobs || []).forEach(j => jobs.appendChild(qRow(j.name, j.path, qJobText(j), !!j.error && !j.saved, j.path ? 'Open' : '',
-    () => dbOpen({ id: j.id, path: j.path }, j.kind.startsWith('up_') ? 'enlarge' : 'deblur'))));
+    () => dbOpen({ id: j.id, path: j.path }, j.kind.startsWith('up_') ? 'enlarge' : 'deblur'),
+    j.active ? null : () => qClear({ job: { id: j.id, kind: j.kind } }))));
+  $('#qClearJobsBtn').hidden = !(d.jobs || []).some(j => !j.active);
   if (!jobs.childNodes.length) {
     jobs.innerHTML = '<div class="q-line q-mute"></div>';
     jobs.firstChild.textContent = 'Nothing in the last day. Fix blur and Enlarge (photo view, or Clean up) show up here while they work.';
@@ -5749,6 +5793,8 @@ $('#queueBtn').addEventListener('click', qOpen);
 $('#qClose').addEventListener('click', () => $('#queueDlg').close());
 $('#queueDlg').addEventListener('keydown', e => e.stopPropagation());
 $('#queueDlg').addEventListener('close', () => { qs.stopArmed = false; qTick(); });
+$('#qClearBatchBtn').addEventListener('click', () => { if (qs.batchId) qClear({ batch: qs.batchId }); });
+$('#qClearJobsBtn').addEventListener('click', () => qClear({ jobs: 'finished' }));
 $('#qStopBtn').addEventListener('click', async () => {
   if (!qs.stopArmed) { qs.stopArmed = true; $('#qStopBtn').textContent = 'Click again to stop'; return; }
   qs.stopArmed = false;
@@ -5760,7 +5806,7 @@ setTimeout(qTick, 1500);
 // ---- Batch review: every photo of the batch with its versions; choose, then replace ----
 // Clicking a version chooses it to replace that photo's original (click the original to keep it).
 // "Replace the originals" takes two clicks, the first turning it red for 8 seconds, as everywhere.
-const rv = { page: 0, data: null, choices: new Map(), touched: new Set(), armed: false, timer: null, busy: false, all: false };
+const rv = { page: 0, data: null, choices: new Map(), touched: new Set(), armed: false, timer: null, busy: false, all: false, batch: '' };
 function rvThumb(id, v, label, kind, chosen, disabled, onClick) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -5868,7 +5914,7 @@ function rvFoot() {
 function rvDisarm() { clearTimeout(rv.timer); rv.armed = false; rvFoot(); }
 async function rvLoad(page) {
   try {
-    rv.data = await api('batch_review', { qs: 'page=' + page + (rv.all ? '&all=1' : '') });
+    rv.data = await api('batch_review', { qs: 'page=' + page + (rv.all ? '&all=1' : '') + (rv.batch ? '&batch=' + rv.batch : '') });
     // The AI's picks start out chosen; whatever the user clicks wins.
     rv.data.items.forEach(it => {
       if (rv.touched.has(it.id) || it.replaced || !it.ai || it.ai.error || it.ai.kind === 'original') return;
@@ -5879,7 +5925,10 @@ async function rvLoad(page) {
   rvRender();
   $('#rvBody').scrollTop = 0;
 }
-function rvOpen() {
+// $batch: an earlier batch's id (Queue's Earlier batches), or none for the current batch.
+function rvOpen(batch = '', started = 0) {
+  rv.batch = typeof batch === 'string' ? batch : '';
+  $('#rvTitle').textContent = rv.batch ? 'Review batch results: ' + qWhen(started) : 'Review batch results';
   rv.choices.clear();
   rv.touched = new Set();
   rv.all = false;
@@ -5911,7 +5960,7 @@ async function rvApply(all) {
   for (let i = 0; i < all.length; i += 5) {
     $('#rvChosen').textContent = `Replacing ${Math.min(i + 5, all.length)} of ${all.length}…`;
     try {
-      const r = await api('batch_replace', { body: { choices: all.slice(i, i + 5) } });
+      const r = await api('batch_replace', { body: { choices: all.slice(i, i + 5), batch: rv.batch || undefined } });
       r.results.forEach(x => {
         if (!x.ok) { failed.push(x); return; }
         ok++;
@@ -5945,7 +5994,7 @@ $('#rvKeepRest').addEventListener('click', () => {
   armedClick(b, `Confirm: keep ${ids.length.toLocaleString()} as they are`, async () => {
     rv.busy = true;
     try {
-      const r = await api('batch_keep', { body: { ids } });
+      const r = await api('batch_keep', { body: { ids, batch: rv.batch || undefined } });
       toast(`${r.kept.toLocaleString()} ${r.kept === 1 ? 'photo keeps its original' : 'photos keep their originals'}; they are off the list.`, 'ok');
     } catch (e) { toast(e.message, 'err'); }
     rv.busy = false;
@@ -5958,7 +6007,7 @@ $('#rvNext').addEventListener('click', () => { rvDisarm(); rvLoad(rv.page + 1); 
 $('#rvClose').addEventListener('click', () => $('#reviewDlg').close());
 $('#reviewDlg').addEventListener('keydown', e => e.stopPropagation());
 $('#reviewDlg').addEventListener('close', () => { rvDisarm(); });
-$('#qReviewBtn').addEventListener('click', rvOpen);
+$('#qReviewBtn').addEventListener('click', () => rvOpen());
 
 // ---- Clean up: fix the selected photos in a batch ----
 const B_DEFAULT = { blurry: ['deblur'], exposure: ['color'], small: ['enlarge'] };

@@ -900,20 +900,27 @@ try {
         }
         case 'batch_review': {
             require_once __DIR__ . '/lib/Deblur.php';
-            pf_json(Deblur::batchReview((int)($_GET['page'] ?? 0), 40, !empty($_GET['all'])));
+            pf_json(Deblur::batchReview((int)($_GET['page'] ?? 0), 40, !empty($_GET['all']), isset($_GET['batch']) ? (string)$_GET['batch'] : null));
         }
         case 'batch_keep': {
             // Review: these photos keep their originals (off the list of photos waiting for a decision).
             require_once __DIR__ . '/lib/Deblur.php';
             if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') pf_json(['error' => 'POST required'], 405);
             $in = pf_input_json();
-            pf_json(Deblur::batchKeep(is_array($in['ids'] ?? null) ? $in['ids'] : []));
+            pf_json(Deblur::batchKeep(is_array($in['ids'] ?? null) ? $in['ids'] : [], isset($in['batch']) ? (string)$in['batch'] : null));
         }
         case 'batch_replace': {
             require_once __DIR__ . '/lib/Deblur.php';
             if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') pf_json(['error' => 'POST required'], 405);
             $in = pf_input_json();
-            pf_json(Deblur::batchReplace(is_array($in['choices'] ?? null) ? $in['choices'] : []));
+            pf_json(Deblur::batchReplace(is_array($in['choices'] ?? null) ? $in['choices'] : [], isset($in['batch']) ? (string)$in['batch'] : null));
+        }
+        case 'queue_clear': {
+            // Queue: clear a finished batch, one finished photo job, or every finished one from the
+            // lists (1.0.39). The photos and their versions are not touched.
+            require_once __DIR__ . '/lib/Deblur.php';
+            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') pf_json(['error' => 'POST required'], 405);
+            pf_json(Deblur::queueClear(pf_input_json()));
         }
         case 'batch_cancel': {
             require_once __DIR__ . '/lib/Deblur.php';
