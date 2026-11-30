@@ -44,9 +44,9 @@ you can search instantly.
   photo, with AI models that run on your PC (free; downloaded once, about 137 MB; Fix blur is best
   on camera shake), or optionally with Google Gemini and your own key (redraws the photo; a few
   cents each), or the two in turn. Batches offer these ways under **Remove blur and enlarge with**,
-  plus **Quick: this PC, then cloud AI** (colour corrected on your PC in seconds, cloud AI removes the
-  blur from that in one request, your PC enlarges the result; the slow blur fix on your PC never
-  runs), and can let AI (Claude) pick each photo's best version and use it automatically (the original is always kept, and a version smaller than the original is never used automatically). Gemini draws at about 2,500 px, so batches leave larger photos out of cloud AI; in **Compare** you can send one you value, and it is drawn at 4K. Every version
+  plus **Quick: this PC, then cloud AI** (colour corrected on your PC in seconds, then cloud AI removes
+  the blur from that in one request, which also brings a small photo up to about 2,500 px; the slow
+  blur fix on your PC never runs), and can let AI (Claude) pick each photo's best version and use it automatically (the original is always kept, and a version smaller than the original is never used automatically). Gemini draws at about 2,500 px, so batches leave larger photos out of cloud AI; in **Compare** you can send one you value, and it is drawn at 4K. Every version
   is saved as a copy in an **Originals** folder inside the photo's folder (so the photo folders hold
   only the photos the gallery shows), and **Compare** shows them as large as the window
   allows (click one to see it alone and flip through them with the arrow keys). You can put the

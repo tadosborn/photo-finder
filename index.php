@@ -1372,7 +1372,7 @@ $apiKeySet = $settings['api_key'] !== '';
   <fieldset class="b-engine" id="bEngineSet">
     <legend>Remove blur and enlarge with</legend>
     <label><input type="radio" name="bEngine" value="local"> <span><strong>This PC</strong> <span class="q-mute">(free, slower; nothing leaves your PC)</span></span></label>
-    <label><input type="radio" name="bEngine" value="quick"> <span><strong>Quick: this PC, then cloud AI</strong> <span class="q-mute">(colour corrected on this PC, then cloud AI removes the blur, then this PC enlarges the result; skips the slow blur fix on this PC; one cloud request, about $0.05 a photo)</span></span></label>
+    <label><input type="radio" name="bEngine" value="quick"> <span><strong>Quick: this PC, then cloud AI</strong> <span class="q-mute">(colour corrected on this PC, then cloud AI removes the blur, which also brings a small photo up to about 2,500 pixels; skips the slow blur fix on this PC; one cloud request, about $0.05 a photo)</span></span></label>
     <label><input type="radio" name="bEngine" value="cloud"> <span><strong>Cloud AI only</strong> <span class="q-mute">(Google Gemini: faster; about $0.05 for each blur fix or enlargement)</span></span></label>
     <label><input type="radio" name="bEngine" value="chain"> <span><strong>Both</strong> <span class="q-mute">(this PC first, then cloud AI on that result; both kept, to compare)</span></span></label>
     <div class="q-mute">Colour correction always runs on this PC; cloud AI never does it.</div>
@@ -5926,8 +5926,8 @@ function bEstimate() {
   // Where each fix runs, the way chosen.
   const where = { local: '· on this PC', cloud: '· by cloud AI', chain: '· on this PC, then cloud AI', quick: '· by cloud AI, after colour' }[engine];
   $('#bWhereDeblur').textContent = where;
-  $('#bWhereEnlarge').textContent = engine === 'chain' ? '· on this PC and by cloud AI' : engine === 'quick' ? '· on this PC, after the AI' : where;
-  $('#bAllOrder').textContent = engine === 'quick' ? '(correct colour, then remove blur by cloud AI, then enlarge the small ones)' : '(remove blur, then correct colour, then enlarge the small ones)';
+  $('#bWhereEnlarge').textContent = engine === 'chain' ? '· on this PC and by cloud AI' : engine === 'quick' ? '· on this PC, from the original' : where;
+  $('#bAllOrder').textContent = engine === 'quick' ? '(correct colour, then remove blur by cloud AI, which enlarges too; without blur removal, enlarge the small ones on this PC)' : '(remove blur, then correct colour, then enlarge the small ones)';
   // Where blur removal and enlarging run (quick: blur by cloud AI only, enlarging on this PC only).
   const local = engine !== 'cloud' && engine !== 'quick', cloud = engine !== 'local';
   const upLocal = engine !== 'cloud', upCloud = engine === 'cloud' || engine === 'chain';
@@ -5944,13 +5944,13 @@ function bEstimate() {
     }
     if ($('#bColor').checked) s += many ? 6 : 3;
     if ($('#bEnlarge').checked) {
-      if (upLocal && Math.max(w, h) <= DB_ENLARGE_MAX) s += Math.ceil(w / 112) * Math.ceil(h / 112) * 0.25 * (many ? 2 : 1);
+      if (upLocal && Math.max(w, h) <= DB_ENLARGE_MAX) s += Math.ceil(w / 112) * Math.ceil(h / 112) * 0.25 * (many && !(engine === 'quick' && $('#bDeblur').checked) ? 2 : 1);
       if (upCloud && Math.max(w, h) < cloudSide) { s += 30 * (engine === 'cloud' && many ? 2 : 1); calls += engine === 'cloud' && many ? 2 : 1; cost += (o.up_cloud_price || 0.05) * (engine === 'cloud' && many ? 2 : 1); }
     }
   });
   $('#bEngineNote').textContent = engine === 'local'
     ? 'Free: everything runs on this PC; nothing is sent anywhere.'
-    : (engine === 'quick' ? 'Colour is corrected on this PC in seconds, cloud AI (Google\x27s Gemini) removes the blur from that, and this PC enlarges the AI\x27s result. The slow blur fix on this PC does not run.'
+    : (engine === 'quick' ? 'Colour is corrected on this PC in seconds, then cloud AI (Google\x27s Gemini) removes the blur from that and draws it at about 2,500 pixels, so a small photo comes back larger too. The slow blur fix on this PC does not run, and the AI\x27s result is not enlarged again (in testing that made faces waxy).'
       : engine === 'chain' ? 'Removes blur on this PC first, then cloud AI redraws that result; small photos are enlarged both ways. Every version is kept, to compare.'
       : 'Removing blur and enlarging go to Google\'s Gemini (the photo is sent, as with "Try cloud AI"). Colour correction stays on this PC.')
       + ` Cloud AI: about ${calls.toLocaleString()} ${calls === 1 ? 'request' : 'requests'}, about $${cost.toFixed(2)}, billed to your Google account.`

@@ -962,9 +962,11 @@ final class Deblur {
 
         if ($engine === 'quick') {
             // Quick (1.0.35): colour on this PC (seconds), then cloud AI removes the blur from that
-            // (one request), then this PC enlarges the AI's result (seconds). The slow blur removal on
-            // this PC never runs. The cloud AI gets the corrected colour to work from, and enlarging
-            // comes last, at the size the AI works at, so nothing the enlarger invents is redrawn.
+            // (one request; it draws at about 2,500 px, so a small photo comes back larger too). The
+            // slow blur removal on this PC never runs. 1.0.36: the AI's result is not enlarged again
+            // on this PC. In a comparison on 12 family photos (people, blurry and small) that step
+            // never gave the best version and made faces waxy in 3 of 5; colour, then cloud AI, as
+            // it came back, was the best in 4 of 7 with no faces distorted.
             $cur = $orig; $parts = []; $fixSet = null; $up = false;
             if (in_array('color', $steps, true)) {
                 if (!$tick('correcting colour')) throw new DeblurCancelled();
@@ -984,7 +986,7 @@ final class Deblur {
                     $enlarge($orig, "$work/$id-e.jpg", $e['scale'], 'enlarging');
                     $out['up_local'] = ["$work/$id-e.jpg", 'enlarged ' . $e['scale'] . '×'];
                 } else $notes[] = 'already large, not enlarged';
-                $e2 = $cur !== $orig ? self::enlargeInfo(['path' => $cur]) : ['ok' => false];
+                $e2 = $cur !== $orig && !$up ? self::enlargeInfo(['path' => $cur]) : ['ok' => false];   // colour only: enlarged
                 if ($e2['ok']) {
                     $enlarge($cur, "$work/$id-f.jpg", $e2['scale'], 'all fixes: enlarging the result');
                     $cur = "$work/$id-f.jpg";
@@ -992,7 +994,8 @@ final class Deblur {
                 }
             }
             if (!$out) return ['state' => 'skipped', 'note' => ucfirst(implode('; ', $notes) ?: 'nothing to change') . '.'];
-            if (count($parts) > 1) $out['fixed'] = [$cur, implode(', ', $parts), $fixSet, $up];
+            // (Colour, then cloud AI, is the "cloud" version already: no copy of it as All fixes.)
+            if (count($parts) > 1 && !in_array($cur, array_column($out, 0), true)) $out['fixed'] = [$cur, implode(', ', $parts), $fixSet, $up];
         } else {
         // Each fix on its own (on this PC, then cloud AI on that result, or cloud AI only).
         if (in_array('deblur', $steps, true)) {
