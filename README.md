@@ -46,7 +46,8 @@ you can search instantly.
   cents each), or the two in turn. Batches offer these ways under **Remove blur and enlarge with**,
   plus **Quick: this PC, then cloud AI** (recommended: colour corrected on your PC in seconds, then cloud AI removes
   the blur from that in one request, which also brings a small photo up to about 2,500 px; the slow
-  blur fix on your PC never runs), and can let AI (Claude) pick each photo's best version and use it automatically (the original is always kept, and a version smaller than the original is never used automatically). Gemini draws at about 2,500 px, so batches leave larger photos out of cloud AI; in **Compare** you can send one you value, and it is drawn at 4K. Every version
+  blur fix on your PC never runs; with a **fal.ai** key, also **SeedVR2** on small and medium photos and
+  **Topaz Recover** on large ones, each its own version), and can let AI (Claude) pick each photo's best version and use it automatically (the original is always kept, and a version smaller than the original is never used automatically). Gemini draws at about 2,500 px, so batches leave larger photos out of Gemini (Topaz Recover keeps their size); in **Compare** you can send one you value, and it is drawn at 4K. Every version
   is saved as a copy in an **Originals** folder inside the photo's folder (so the photo folders hold
   only the photos the gallery shows), and **Compare** shows them as large as the window
   allows (click one to see it alone and flip through them with the arrow keys). You can put the

@@ -51,6 +51,9 @@ $apiKeySet = $settings['api_key'] !== '';
   fieldset.b-engine label { display: flex; gap: 8px; align-items: baseline; margin: 6px 0; font-size: 13px; color: var(--text); }
   fieldset.b-engine label:has(input:disabled) { color: var(--mute); }
   .b-where { color: #8fb3ff; font-weight: 600; }
+  .b-fal { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 6px 24px; }
+  .b-fal[hidden] { display: none; }
+  fieldset.b-engine .b-fal label { margin: 0; }
   .b-rec { display: inline-block; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 9px; background: #1f6f3a; color: #fff; }
   .card { position: relative; }
   .card.selected { border-color: var(--accent); outline: 2px solid var(--accent); }
@@ -1006,6 +1009,16 @@ $apiKeySet = $settings['api_key'] !== '';
           <strong>Cost:</strong> <span id="geminiCost">billed by Google to your account</span>, only when you click "Try cloud AI".<br>
           <strong>Privacy and results:</strong> the photo is sent to Google. The AI redraws the photo, so faces and text can come out different; Google marks its results with an invisible SynthID watermark.
         </div>
+        <label for="falKey">More cloud AI (optional): fal.ai API key</label>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input id="falKey" type="password" autocomplete="off" style="flex:1">
+          <button type="button" id="falCheckBtn">Check</button>
+        </div>
+        <div class="hint" id="falState" role="status" aria-live="polite">Adds SeedVR2 (small and medium photos) and Topaz Recover (large photos) to "Quick" in Fix selected photos. Create a key at fal.ai (API Keys) and add credit there (Billing): it is prepaid. Leave blank to keep the saved key.</div>
+        <div class="provider-note">
+          <strong>Cost:</strong> SeedVR2 about $0.001 per megapixel (about half a cent a photo); Topaz Recover $0.08 per 4 megapixels (about $0.16 to $0.40 for a large photo), billed by fal.ai to your account, only in Quick batches you start.<br>
+          <strong>Privacy and results:</strong> the photo is sent to fal.ai (and, for Topaz Recover, to Topaz Labs). In a test on family photos both kept faces true at those sizes; each result is kept as its own version, and the AI pick checks every face.
+        </div>
       </div>
 
       <div class="set-pane" role="tabpanel" id="setPane-advanced" aria-labelledby="setTab-advanced" hidden>
@@ -1266,6 +1279,16 @@ $apiKeySet = $settings['api_key'] !== '';
       <figcaption><span class="db-cap">Enlarged by cloud AI (redrawn)</span><button type="button" class="db-pick" data-kind="up_cloud" aria-pressed="false">Use this</button></figcaption>
       <div class="db-pane-note"></div>
     </figure>
+    <figure class="db-pane" data-kind="seedvr" hidden>
+      <img alt="Blur removed by SeedVR2 (fal.ai)" hidden>
+      <figcaption><span class="db-cap">SeedVR2 (fal.ai)</span><button type="button" class="db-pick" data-kind="seedvr" aria-pressed="false">Use this</button></figcaption>
+      <div class="db-pane-note"></div>
+    </figure>
+    <figure class="db-pane" data-kind="topaz" hidden>
+      <img alt="Blur removed by Topaz Recover (fal.ai)" hidden>
+      <figcaption><span class="db-cap">Topaz Recover (fal.ai)</span><button type="button" class="db-pick" data-kind="topaz" aria-pressed="false">Use this</button></figcaption>
+      <div class="db-pane-note"></div>
+    </figure>
     <figure class="db-pane" data-kind="color" hidden>
       <img alt="Colour corrected in a batch" hidden>
       <figcaption><span class="db-cap">Colour corrected</span><button type="button" class="db-pick" data-kind="color" aria-pressed="false">Use this</button></figcaption>
@@ -1373,6 +1396,12 @@ $apiKeySet = $settings['api_key'] !== '';
   <fieldset class="b-engine" id="bEngineSet">
     <legend>Remove blur and enlarge with</legend>
     <label><input type="radio" name="bEngine" value="quick"> <span><strong>Quick: this PC, then cloud AI</strong> <span class="b-rec">Recommended</span> <span class="q-mute">(colour corrected on this PC, then cloud AI removes the blur, which also brings a small photo up to about 2,500 pixels; skips the slow blur fix on this PC; one cloud request, about $0.05 a photo. In a test on family photos with people, it gave the best version most often.)</span></span></label>
+    <div class="b-fal" id="bFalRow">
+      <span class="q-mute">With Quick, also (fal.ai, each its own version for the AI pick):</span>
+      <label><input type="checkbox" id="bFalSeedvr"> <span><strong>SeedVR2</strong> <span class="q-mute">for small and medium photos (up to about 3 megapixels; enlarged to about 2,400 pixels; about half a cent a photo)</span></span></label>
+      <label><input type="checkbox" id="bFalTopaz"> <span><strong>Topaz Recover</strong> <span class="q-mute">for large photos, which cloud AI otherwise leaves out ($0.08 per 4 megapixels: about $0.16 to $0.40 a photo)</span></span></label>
+      <span class="q-mute" id="bFalNote"></span>
+    </div>
     <label><input type="radio" name="bEngine" value="local"> <span><strong>This PC</strong> <span class="q-mute">(free, slower; nothing leaves your PC. In that test, its blur fix and enlarging often made faces look waxy: let the AI pick choose, or check the faces)</span></span></label>
     <label><input type="radio" name="bEngine" value="cloud"> <span><strong>Cloud AI only</strong> <span class="q-mute">(Google Gemini: faster; about $0.05 for each blur fix or enlargement)</span></span></label>
     <label><input type="radio" name="bEngine" value="chain"> <span><strong>Both</strong> <span class="q-mute">(this PC first, then cloud AI on that result; both kept, to compare)</span></span></label>
@@ -3508,6 +3537,8 @@ $('#settingsBtn').addEventListener('click', async () => {
   fbShowCost();
   $('#geminiKey').value = '';
   $('#geminiKey').placeholder = s.gemini_api_key_set ? '(saved; leave blank to keep)' : '';
+  $('#falKey').value = '';
+  $('#falKey').placeholder = s.fal_api_key_set ? '(saved; leave blank to keep)' : '';
   fbSetupShow({ ready: s.deblur_ready, setup: null, download_mb: s.deblur_download_mb });
   updateBackendVisibility();
   showSettingsTab(settingsTab);
@@ -3618,6 +3649,7 @@ $('#saveSettingsBtn').addEventListener('click', async () => {
   body.export_batch_size = parseInt($('#expBatchSize').value, 10);
   if ($('#geminiKey').value.trim()) body.gemini_api_key = $('#geminiKey').value.trim();
   if ($('#geminiModel').value) body.gemini_model = $('#geminiModel').value;
+  if ($('#falKey').value.trim()) body.fal_api_key = $('#falKey').value.trim();
   try {
     await api('settings_save', { body });
     toast('Settings saved');
@@ -3632,6 +3664,22 @@ function fbShowCost() {
   $('#geminiCost').textContent = o ? o.dataset.cost + ', billed by Google to your account' : 'billed by Google to your account';
 }
 $('#geminiModel').addEventListener('change', fbShowCost);
+// Check: saves a key typed in first (so the check is of that key), then asks fal.ai (free).
+$('#falCheckBtn').addEventListener('click', async () => {
+  const st = $('#falState');
+  $('#falCheckBtn').disabled = true;
+  st.textContent = 'Checking…';
+  try {
+    if ($('#falKey').value.trim()) {
+      await api('settings_save', { body: { fal_api_key: $('#falKey').value.trim() } });
+      $('#falKey').value = '';
+      $('#falKey').placeholder = '(saved; leave blank to keep)';
+    }
+    const r = await api('fal_check', { body: {} });
+    st.textContent = r.ok ? 'fal.ai: the key works. SeedVR2 and Topaz Recover are offered in Quick.' : 'fal.ai: ' + r.message;
+  } catch (e) { st.textContent = 'Could not check: ' + e.message; }
+  $('#falCheckBtn').disabled = false;
+});
 let fbTimer = null;
 function fbSetupShow(s) {
   const st = s.setup, btn = $('#fbSetupBtn'), prog = $('#fbSetupProg');
@@ -4976,6 +5024,8 @@ const DB_KIND = {
   up_local_2x: { op: '',     label: 'Enlarged 2×',                    who: 'the 2× enlargement' },             // from a batch
   fixed:    { op: '',        label: 'All fixes',                      who: 'the all-fixes version' },          // from a batch
   fixed_2x: { op: '',        label: 'All fixes, 2×',                  who: 'the all-fixes version at 2×' },    // from a batch
+  seedvr:   { op: '',        label: 'SeedVR2 (fal.ai)',               who: 'the SeedVR2 version', cloud: true },        // from a Quick batch
+  topaz:    { op: '',        label: 'Topaz Recover (fal.ai)',         who: 'the Topaz Recover version', cloud: true },  // from a Quick batch
 };
 const DB_OP = {
   deblur: { title: 'Fix blur', local: 'local', cloud: 'cloud', chain: 'chain', verb: 'Fixing',
@@ -5176,7 +5226,7 @@ function dbAiMark(s, k) {
   return (a.kind === k ? ' · ★ AI pick' : '') + ((a.distorted || []).includes(k) ? ' · ⚠ faces distorted (AI)' : '');
 }
 // Panes in a logical order: each fix, then the sizes, then the combined ones, then the cloud ones.
-const DB_PANE_ORDER = ['local', 'color', 'up_local_2x', 'up_local', 'fixed_2x', 'fixed', 'cloud', 'chain', 'up_cloud'];
+const DB_PANE_ORDER = ['local', 'color', 'up_local_2x', 'up_local', 'fixed_2x', 'fixed', 'cloud', 'seedvr', 'topaz', 'chain', 'up_cloud'];
 function dbRenderPanes(s) {
   const kinds = dbKinds();
   const shown = kinds.filter(k => s[k].state !== 'none');
@@ -5551,7 +5601,8 @@ $('#deblurDlg').addEventListener('close', () => { clearTimeout(db.timer); });
 // The header button shows how many things are in progress (checked every 10 s; every 2 s while
 // the Queue is open). Everything listed runs on the server and carries on with the page closed.
 const QJ_KIND = { local: 'Fix blur on this PC', cloud: 'Fix blur with cloud AI', chain: 'Fix blur on this PC, then cloud AI',
-                  up_local: 'Enlarge on this PC', up_cloud: 'Enlarge with cloud AI' };
+                  up_local: 'Enlarge on this PC', up_cloud: 'Enlarge with cloud AI',
+                  seedvr: 'Fix blur with SeedVR2 (fal.ai)', topaz: 'Fix blur with Topaz Recover (fal.ai)' };
 const QB_STEP = { deblur: 'remove blur', color: 'correct colour', enlarge: 'enlarge small photos' };
 const qs = { timer: null, stopArmed: false, lastBatch: '' };
 
@@ -5921,6 +5972,11 @@ function bSelected() {
 // an enlargement about 0.25 s per 112 px tile, colour a few seconds.
 const bEngine = () => (document.querySelector('input[name="bEngine"]:checked') || {}).value || 'local';
 function bSetEngine(v) { document.querySelectorAll('input[name="bEngine"]').forEach(r => { r.checked = r.value === v; }); }
+// fal.ai services for a Quick batch with blur removal (lib/Deblur.php FAL_SERVICES), as ticked.
+function bFal() {
+  if (bEngine() !== 'quick' || !$('#bDeblur').checked) return [];
+  return [['#bFalSeedvr', 'seedvr'], ['#bFalTopaz', 'topaz']].filter(([c]) => $(c).checked && !$(c).disabled).map(([, k]) => k);
+}
 function bEstimate() {
   const { ids, rows } = bSelected();
   const engine = bEngine(), o = bs.opts || {};
@@ -5933,7 +5989,11 @@ function bEstimate() {
   const local = engine !== 'cloud' && engine !== 'quick', cloud = engine !== 'local';
   const upLocal = engine !== 'cloud', upCloud = engine === 'cloud' || engine === 'chain';
   const cloudSide = o.cloud_side || 2048;
-  let s = 0, calls = 0, cost = 0, big = 0;
+  let s = 0, calls = 0, cost = 0, big = 0, falCalls = 0, falCost = 0;
+  const fal = bFal();
+  $('#bFalRow').hidden = engine !== 'quick';
+  ['#bFalSeedvr', '#bFalTopaz'].forEach(c => { $(c).disabled = !o.fal || !$('#bDeblur').checked; });
+  $('#bFalNote').textContent = !o.fal ? '(needs a fal.ai API key: Settings > Fix blur)' : !$('#bDeblur').checked ? '(with Remove blur ticked)' : '';
   rows.forEach(r => {
     const w = r.width || 1600, h = r.height || 1200;
     const over = cloud && w * h > (o.cloud_2k_pixels || 4300000);   // over 2K: left out of cloud AI (lib/Deblur.php)
@@ -5942,6 +6002,12 @@ function bEstimate() {
     if ($('#bDeblur').checked) {
       if (local) s += Math.ceil(w / 448) * Math.ceil(h / 448) * 6;
       if (cloud && !over) { s += 30; calls++; cost += o.cloud_price || 0.05; }
+      const px = w * h;
+      if (fal.includes('seedvr') && !over && px <= (o.seedvr_max_pixels || 3200000)) {
+        const k = Math.min(10, Math.max(1, (o.seedvr_side || 2400) / Math.max(w, h)));
+        s += 20; falCalls++; falCost += px * k * k / 1e6 * (o.seedvr_price_mp || 0.001);
+      }
+      if (fal.includes('topaz') && over) { s += 60; falCalls++; falCost += Math.ceil(px / 4e6) * (o.topaz_price_4mp || 0.08); }
     }
     if ($('#bColor').checked) s += many ? 6 : 3;
     if ($('#bEnlarge').checked) {
@@ -5955,7 +6021,10 @@ function bEstimate() {
       : engine === 'chain' ? 'Removes blur on this PC first, then cloud AI redraws that result; small photos are enlarged both ways. Every version is kept, to compare.'
       : 'Removing blur and enlarging go to Google\'s Gemini (the photo is sent, as with "Try cloud AI"). Colour correction stays on this PC.')
       + ` Cloud AI: about ${calls.toLocaleString()} ${calls === 1 ? 'request' : 'requests'}, about $${cost.toFixed(2)}, billed to your Google account.`
-      + (big && engine !== 'local' ? ` ${big.toLocaleString()} ${big === 1 ? 'photo is' : 'photos are'} over 2K: cloud AI would return ${big === 1 ? 'it' : 'them'} smaller, so the batch leaves ${big === 1 ? 'it' : 'them'} out of cloud AI. Choose the ones worth it in Compare (sent at 4K).` : '');
+      + (falCalls ? ` fal.ai: about ${falCalls.toLocaleString()} ${falCalls === 1 ? 'request' : 'requests'}, about $${Math.max(0.01, falCost).toFixed(2)}, billed to your fal.ai account.` : '')
+      + (big && engine !== 'local' ? (fal.includes('topaz')
+          ? ` ${big.toLocaleString()} ${big === 1 ? 'photo is' : 'photos are'} over 2K: Gemini would return ${big === 1 ? 'it' : 'them'} smaller, so Topaz Recover fixes ${big === 1 ? 'it' : 'them'} instead, at full size.`
+          : ` ${big.toLocaleString()} ${big === 1 ? 'photo is' : 'photos are'} over 2K: cloud AI would return ${big === 1 ? 'it' : 'them'} smaller, so the batch leaves ${big === 1 ? 'it' : 'them'} out of cloud AI. Choose the ones worth it in Compare (sent at 4K)${engine === 'quick' && o.fal ? ', or tick Topaz Recover' : ''}.`) : '');
   const ticked = ['#bDeblur', '#bColor', '#bEnlarge'].filter(x => $(x).checked).length;
   $('#bAll').checked = ticked === 3;
   $('#bAll').indeterminate = ticked > 0 && ticked < 3;
@@ -5988,6 +6057,8 @@ function bOpen(src) {
     if (!r.cloud && bEngine() !== 'local') bSetEngine('local');
     // Nothing chosen yet: the recommended way when cloud AI is set up (1.0.36).
     else if (r.cloud && !chosen) bSetEngine('quick');
+    $('#bFalSeedvr').checked = !!r.fal && localStorage.getItem('pf.batchSeedvr') !== '0';
+    $('#bFalTopaz').checked = !!r.fal && localStorage.getItem('pf.batchTopaz') !== '0';
     $('#bAi').disabled = !r.available;
     $('#bAi').checked = !!r.available;
     $('#bAuto').checked = localStorage.getItem('pf.batchAuto') !== '0';
@@ -6005,6 +6076,7 @@ function bOpen(src) {
 ['#bDeblur', '#bColor', '#bEnlarge', '#bAi'].forEach(s => $(s).addEventListener('change', bEstimate));
 document.querySelectorAll('input[name="bEngine"]').forEach(r => r.addEventListener('change', () => { localStorage.setItem('pf.batchEngine', bEngine()); bEstimate(); }));
 $('#bAuto').addEventListener('change', () => localStorage.setItem('pf.batchAuto', $('#bAuto').checked ? '1' : '0'));
+[['#bFalSeedvr', 'pf.batchSeedvr'], ['#bFalTopaz', 'pf.batchTopaz']].forEach(([c, k]) => $(c).addEventListener('change', () => { localStorage.setItem(k, $(c).checked ? '1' : '0'); bEstimate(); }));
 $('#bAi').addEventListener('change', () => { $('#bAuto').disabled = !$('#bAi').checked || $('#bAi').disabled; });
 $('#bAll').addEventListener('change', () => {
   ['#bDeblur', '#bColor', '#bEnlarge'].forEach(s => { $(s).checked = $('#bAll').checked; });
@@ -6645,7 +6717,7 @@ $('#bStart').addEventListener('click', async () => {
   $('#bStatus').textContent = '';
   try {
     await api('batch_start', { body: { ids: bSelected().ids, steps, ai: $('#bAi').checked && !$('#bAi').disabled, engine: bEngine(),
-      auto: $('#bAuto').checked && !$('#bAuto').disabled && $('#bAi').checked } });
+      auto: $('#bAuto').checked && !$('#bAuto').disabled && $('#bAi').checked, fal: bFal() } });
     $('#batchDlg').close();
     qOpen();
   } catch (e) {

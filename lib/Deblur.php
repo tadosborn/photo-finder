@@ -82,16 +82,26 @@ final class Deblur {
         'sha256' => '4f3619c89eb0727ff9170b977578d160fa4d696680a0cac4c7f870b52973033b'];
     /** 'color' and 'fixed' come only from a batch (runBatch): a batch's colour correction and its
      *  "all fixes" version. A batch's blur removal and enlargement are 'local' and 'up_local'. */
-    public const KINDS = ['local', 'cloud', 'chain', 'up_local', 'up_cloud', 'color', 'up_local_2x', 'fixed', 'fixed_2x'];
+    public const KINDS = ['local', 'cloud', 'chain', 'up_local', 'up_cloud', 'color', 'up_local_2x', 'fixed', 'fixed_2x', 'seedvr', 'topaz'];
     /** The kinds a batch makes ('_2x': the 2x size of a 4x enlargement, for the AI to choose between). */
-    public const BATCH_KINDS = ['local', 'color', 'up_local_2x', 'up_local', 'fixed_2x', 'fixed', 'cloud', 'chain', 'up_cloud'];
+    public const BATCH_KINDS = ['local', 'color', 'up_local_2x', 'up_local', 'fixed_2x', 'fixed', 'cloud', 'seedvr', 'topaz', 'chain', 'up_cloud'];
     /** How a batch fixes blur and enlarges: on this PC (free), on this PC then cloud AI (both kept,
      *  to compare), or cloud AI only. Colour correction is always on this PC. */
     public const BATCH_ENGINES = ['local', 'chain', 'cloud', 'quick'];
-    private const CLOUD_KINDS = ['cloud', 'chain', 'up_cloud'];
+    private const CLOUD_KINDS = ['cloud', 'chain', 'up_cloud', 'seedvr', 'topaz'];
+    /** fal.ai services a Quick batch can add (lib/Fal.php), each a version of its own: SeedVR2 on photos
+     *  up to SEEDVR_MAX_PIXELS (enlarged to about SEEDVR_LONG_SIDE px; above that size it distorted faces
+     *  in testing), Topaz Recover on photos over 2K (it keeps the size; Gemini would return them smaller).
+     *  Prices: fal.ai's model pages, Nov 2026. */
+    public const FAL_SERVICES = [
+        'seedvr' => ['model' => 'fal-ai/seedvr/upscale/image', 'label' => 'SeedVR2', 'price_mp' => 0.001],
+        'topaz'  => ['model' => 'topaz/restore/image', 'label' => 'Topaz Recover', 'price_4mp' => 0.08],
+    ];
+    public const SEEDVR_MAX_PIXELS = 3_200_000;
+    public const SEEDVR_LONG_SIDE = 2400;
     public const SUFFIX = ['local' => 'deblurred', 'cloud' => 'restored', 'chain' => 'deblurred, restored',
                            'up_local' => 'enlarged', 'up_cloud' => 'AI enlarged', 'color' => 'enhanced', 'up_local_2x' => 'enlarged 2x',
-                           'fixed' => 'fixed', 'fixed_2x' => 'fixed 2x'];
+                           'fixed' => 'fixed', 'fixed_2x' => 'fixed 2x', 'seedvr' => 'SeedVR2', 'topaz' => 'Topaz'];
     /** Enlarge takes photos up to ENLARGE_MAX_SIDE px on the long side: 4x up to ENLARGE_X4_SIDE,
      *  2x above it, so a result is at most 4800 px (and the job's memory stays near 300 MB). */
     public const ENLARGE_MAX_SIDE = 2400;
@@ -499,7 +509,7 @@ final class Deblur {
 
     /** A 'cloud', 'chain' or 'up_cloud' job (runJob, in deblur-job.php). */
     public static function runCloud(string $id, string $kind = 'cloud'): void {
-        if (!in_array($kind, self::CLOUD_KINDS, true)) throw new InvalidArgumentException('Unknown kind.');
+        if (!in_array($kind, ['cloud', 'chain', 'up_cloud'], true)) throw new InvalidArgumentException('Unknown kind.');
         $jf = self::jobFile($id, $kind, 'json');
         $state = ['state' => 'running', 'started' => time(), 'updated' => time()];
         try {
@@ -595,6 +605,35 @@ final class Deblur {
         $host = strtolower((string)($p['host'] ?? ''));
         if (($p['scheme'] ?? '') === 'https' || in_array($host, ['127.0.0.1', 'localhost'], true)) return $u;
         throw new RuntimeException('gemini_url must be https.');
+    }
+
+    /** Photo file $src with its blur removed by fal.ai service $kind (FAL_SERVICES: 'seedvr', 'topaz'),
+     *  sent upright at its own size ($o: the Orientation to apply when the file carries none, as for a
+     *  file made on this PC). $tick(): false cancels. Returns the result as JPEG bytes, upright. */
+    private static function falImage(string $src, string $kind, ?int $o, callable $tick): string {
+        require_once __DIR__ . '/Fal.php';
+        $svc = self::FAL_SERVICES[$kind] ?? null;
+        if ($svc === null) throw new InvalidArgumentException('Unknown fal.ai service.');
+        $info = @getimagesize($src);
+        if (!$info) throw new RuntimeException('This photo cannot be read.');
+        [$jpeg, $w, $h] = self::cloudInput($src, max((int)$info[0], (int)$info[1], 1), $o);
+        $url = Fal::upload($jpeg, 'photo.jpg');
+        $input = $kind === 'seedvr'
+            ? ['image_url' => $url, 'upscale_mode' => 'factor', 'output_format' => 'jpg',
+               'upscale_factor' => round(max(1.0, min(10.0, self::SEEDVR_LONG_SIDE / max($w, $h, 1))), 2)]
+            : ['image_url' => $url, 'model' => 'Recover 3', 'output_format' => 'jpeg'];
+        $r = Fal::run($svc['model'], $input, $tick);
+        $u = (string)($r['image']['url'] ?? '');
+        if ($u === '') throw new RuntimeException($svc['label'] . ' returned no picture.');
+        $bin = Fal::download($u);
+        if ((getimagesizefromstring($bin)[2] ?? 0) !== IMAGETYPE_JPEG) {   // asked for JPEG; convert anything else
+            $gd = @imagecreatefromstring($bin);
+            if (!$gd) throw new RuntimeException('Could not read the picture ' . $svc['label'] . ' returned.');
+            ob_start();
+            imagejpeg($gd, null, 95);
+            $bin = (string)ob_get_clean();
+        }
+        return $bin;
     }
 
     /** The photo as a JPEG of at most CLOUD_MAX_SIDE px, turned the way it is shown (its EXIF
@@ -811,8 +850,13 @@ final class Deblur {
 
     /** Queue $ids for the $steps (BATCH_STEPS) and start the runner. Photos outside the photo
      *  folders are left out; so are photos already fixed by an earlier batch with the same steps. */
-    public static function batchStart(array $ids, array $steps, bool $ai = false, string $engine = 'local', bool $auto = false): array {
+    public static function batchStart(array $ids, array $steps, bool $ai = false, string $engine = 'local', bool $auto = false, array $fal = []): array {
         $steps = array_values(array_intersect(self::BATCH_STEPS, $steps));
+        // fal.ai services (Quick only, with blur removal): only those asked for, and only with a fal.ai key.
+        require_once __DIR__ . '/Fal.php';
+        $fal = $engine === 'quick' && in_array('deblur', $steps, true)
+            ? array_values(array_intersect(array_keys(self::FAL_SERVICES), array_map('strval', $fal))) : [];
+        if ($fal && !Fal::configured()) throw new RuntimeException('SeedVR2 and Topaz Recover use your fal.ai API key: enter it in Settings > Fix blur, or untick them.');
         if (!$steps) throw new RuntimeException('Choose at least one fix.');
         if (!in_array($engine, self::BATCH_ENGINES, true)) throw new InvalidArgumentException('Unknown way to run the batch.');
         $b = self::batchStatus();
@@ -837,14 +881,14 @@ final class Deblur {
             $id = (string)preg_replace('/[^a-f0-9]/', '', $id);
             $row = $id !== '' ? Db::getById($id) : null;
             if (!$row || !pf_path_inside_roots((string)$row['path'], $roots)) continue;
-            if (self::batchAlreadyDone($id, $steps, $engine)) { $already++; continue; }
+            if (self::batchAlreadyDone($id, $steps, $engine, $fal)) { $already++; continue; }
             $items[] = ['id' => $id, 'name' => basename((string)$row['path']), 'path' => (string)$row['path'], 'state' => 'queued'];
         }
         if (!$items) {
             throw new RuntimeException($already ? 'Every selected photo was already fixed this way by an earlier batch.' : 'None of the selected photos can be fixed.');
         }
         @unlink(self::batchCancelFile());
-        $b = ['id' => bin2hex(random_bytes(4)), 'steps' => $steps, 'engine' => $engine, 'ai' => $ai, 'auto' => $ai && $auto, 'state' => 'running', 'items' => $items, 'already' => $already,
+        $b = ['id' => bin2hex(random_bytes(4)), 'steps' => $steps, 'engine' => $engine, 'fal' => $fal, 'ai' => $ai, 'auto' => $ai && $auto, 'state' => 'running', 'items' => $items, 'already' => $already,
               'current' => -1, 'started' => time(), 'updated' => time()];
         self::writeJson(self::batchFile(), $b);
         try {
@@ -863,7 +907,10 @@ final class Deblur {
         return ['cloud' => self::hasCloudKey(), 'local_ready' => self::isReady(), 'up_ready' => self::isUpscaleReady(),
                 'cloud_price' => (float)(self::GEMINI_MODELS[self::cloudModel()]['price'] ?? 0.05),
                 'up_cloud_price' => (float)(self::GEMINI_MODELS[self::upCloudModel()]['price'] ?? 0.05),
-                'cloud_side' => self::CLOUD_ENLARGE_SIDE, 'cloud_2k_pixels' => self::CLOUD_2K_PIXELS];
+                'cloud_side' => self::CLOUD_ENLARGE_SIDE, 'cloud_2k_pixels' => self::CLOUD_2K_PIXELS,
+                'fal' => (require_once __DIR__ . '/Fal.php') && Fal::configured(), 'seedvr_max_pixels' => self::SEEDVR_MAX_PIXELS,
+                'seedvr_side' => self::SEEDVR_LONG_SIDE, 'seedvr_price_mp' => self::FAL_SERVICES['seedvr']['price_mp'],
+                'topaz_price_4mp' => self::FAL_SERVICES['topaz']['price_4mp']];
     }
 
     /** Ask the runner to stop: the step in progress is ended, the rest is not started. */
@@ -899,7 +946,7 @@ final class Deblur {
                 return !is_file(self::batchCancelFile());
             };
             try {
-                $b['items'][$i] = array_merge($b['items'][$i], self::batchOne((string)$b['items'][$i]['id'], $b['steps'], (string)$b['id'], !empty($b['ai']), $tick, (string)($b['engine'] ?? 'local')));
+                $b['items'][$i] = array_merge($b['items'][$i], self::batchOne((string)$b['items'][$i]['id'], $b['steps'], (string)$b['id'], !empty($b['ai']), $tick, (string)($b['engine'] ?? 'local'), (array)($b['fal'] ?? [])));
                 if (!empty($b['auto'])) $b['items'][$i] = self::batchAutoApply((string)$b['id'], $b['items'][$i]);
             } catch (DeblurCancelled $e) {
                 $b['items'][$i]['state'] = 'cancelled';
@@ -929,7 +976,7 @@ final class Deblur {
      *  corrected, 'up_local' enlarged); when more than one applies, they are also applied in
      *  turn (blur, then colour, then enlarge) as its 'fixed' version. Every version is saved as a
      *  copy next to the photo, so they can all be compared side by side and one put in place. */
-    private static function batchOne(string $id, array $steps, string $batchId, bool $ai, callable $tick, string $engine = 'local'): array {
+    private static function batchOne(string $id, array $steps, string $batchId, bool $ai, callable $tick, string $engine = 'local', array $fal = []): array {
         $row = Db::getById($id);
         if (!$row || !is_file((string)$row['path'])) throw new RuntimeException('The photo is no longer on disk.');
         $work = self::batchWorkDir();
@@ -974,11 +1021,34 @@ final class Deblur {
                 if ($cp) { $out['color'] = ["$work/$id-c.jpg", 'colour corrected', $cp]; $cur = "$work/$id-c.jpg"; $parts[] = 'colour corrected'; $fixSet = $cp; }
                 else $notes[] = 'colour already fine';
             }
+            $src = $cur;   // what the cloud services get: the colour-corrected photo, or the original
             if (in_array('deblur', $steps, true) && !$big) {
                 $cloud($cur, 'cloud', "$work/$id-dc.jpg", $cur === $orig ? 'cloud AI removing blur' : 'cloud AI removing blur from the colour-corrected photo', $rot);
                 $out['cloud'] = ["$work/$id-dc.jpg", $cur === $orig ? 'blur removed by cloud AI' : 'colour corrected, then blur removed by cloud AI'];
                 $cur = "$work/$id-dc.jpg"; $up = true;
                 $parts[] = 'blur removed by cloud AI';
+            }
+            // fal.ai (1.0.37), from the same photo as Gemini, each a version of its own for the AI pick:
+            // SeedVR2 on small and medium photos, Topaz Recover on large ones (which Gemini would
+            // return smaller). Chosen from a comparison on 12 family photos: SeedVR2 kept faces true up
+            // to about 3 MP and distorted them above; Topaz never distorted a face and keeps the size.
+            if (in_array('deblur', $steps, true)) {
+                [$fw, $fh] = pf_image_size($orig) ?? [(int)$row['width'], (int)$row['height']];
+                $svc = $big ? 'topaz' : ($fw * $fh <= self::SEEDVR_MAX_PIXELS ? 'seedvr' : '');
+                if ($svc !== '' && in_array($svc, $fal, true)) {
+                    $name = self::FAL_SERVICES[$svc]['label'];
+                    $step = $name . ' removing blur' . ($src === $orig ? '' : ' from the colour-corrected photo');
+                    if (!$tick($step)) throw new DeblurCancelled();
+                    try {
+                        file_put_contents("$work/$id-$svc.jpg", self::falImage($src, $svc, $rot, fn() => $tick($step)));
+                        $out[$svc] = ["$work/$id-$svc.jpg", ($src === $orig ? '' : 'colour corrected, then ') . 'blur removed by ' . $name, null, true];
+                        if ($big) $notes = array_values(array_filter($notes, fn($n) => !str_starts_with($n, 'over 2K')));
+                    } catch (DeblurCancelled $e) {
+                        throw $e;
+                    } catch (Throwable $e) {
+                        $notes[] = $name . ' failed: ' . rtrim($e->getMessage(), '.');   // the other versions are still kept
+                    }
+                }
             }
             if (in_array('enlarge', $steps, true)) {
                 $e = self::enlargeInfo(['path' => $orig]);
@@ -1088,7 +1158,7 @@ final class Deblur {
             $title = str_starts_with($kind, 'fixed') ? 'All fixes: ' . $label : ucfirst($label);
             self::writeJson(self::jobFile($id, $kind, 'json'), [
                 'state' => 'done', 'started' => $t0, 'seconds' => time() - $t0, 'width' => (int)$w, 'height' => (int)$h, 'updated' => time(),
-                'batch' => $batchId, 'batch_steps' => $steps, 'batch_engine' => $engine, 'label' => 'Batch: ' . $title,
+                'batch' => $batchId, 'batch_steps' => $steps, 'batch_engine' => $engine, 'batch_fal' => $fal, 'label' => 'Batch: ' . $title,
             ] + (!empty($o[2]) ? ['settings' => $o[2]] : []) + (!empty($o[3]) ? ['upright' => true] : []));
             try {
                 $res = self::save($row, $kind, 'copy');
@@ -1129,11 +1199,11 @@ final class Deblur {
     }
 
     /** Whether photo $id already has a version from a batch with these $steps. */
-    private static function batchAlreadyDone(string $id, array $steps, string $engine = 'local'): bool {
+    private static function batchAlreadyDone(string $id, array $steps, string $engine = 'local', array $fal = []): bool {
         foreach (self::BATCH_KINDS as $k) {
             $j = self::jobStatus($id, $k);
             if (($j['state'] ?? '') === 'done' && !empty($j['saved']) && ($j['batch_steps'] ?? null) === $steps
-                && ($j['batch_engine'] ?? 'local') === $engine) return true;
+                && ($j['batch_engine'] ?? 'local') === $engine && (array)($j['batch_fal'] ?? []) === $fal) return true;
         }
         return false;
     }
@@ -1144,7 +1214,9 @@ final class Deblur {
         . 'colour correction, AI enlargement) and choose the one the owner should keep in place of the original. '
         . 'Judge in this order. 1. Faces: every face must still look natural and like the same person. Reject any '
         . 'version where a face is distorted, smeared, waxy or plastic-looking, or has changed eyes, teeth, mouth, '
-        . 'skin or expression. 2. No new artifacts: halos, ringing, painted or oil-paint texture, blotches, '
+        . 'skin or expression. Also reject a version that redrew someone: sharp and natural-looking, but no longer '
+        . 'quite the same person (a different face shape, hairline, hair colour or curl, eyebrows, nose or age). '
+        . 'Compare each face with the original\'s, not only with the other versions. 2. No new artifacts: halos, ringing, painted or oil-paint texture, blotches, '
         . 'over-sharpening, colour casts. 3. Then prefer more real detail and better, natural colour. Bigger is '
         . 'not better by itself: choose an enlarged version only if its close-ups look natural, and between the '
         . '2x and 4x sizes of the same version choose 4x only if it looks as natural as 2x. Choose the original '

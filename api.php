@@ -110,7 +110,7 @@ try {
         case 'settings_get': {
             $s = pf_load_settings();
             // Keys never leave the server side: the page only learns whether one is set.
-            foreach (['api_key', 'openai_api_key', 'gemini_api_key'] as $k) {
+            foreach (['api_key', 'openai_api_key', 'gemini_api_key', 'fal_api_key'] as $k) {
                 $s[$k . '_set'] = trim((string)($s[$k] ?? '')) !== '';
                 unset($s[$k]);
             }
@@ -276,6 +276,11 @@ try {
                 $current['gemini_api_key'] = trim($in['gemini_api_key']);
             }
             if (!empty($in['gemini_api_key_clear'])) unset($current['gemini_api_key']);
+            // fal.ai (lib/Fal.php: SeedVR2 and Topaz Recover in Quick batches): a blank field keeps the saved key.
+            if (isset($in['fal_api_key']) && is_string($in['fal_api_key']) && trim($in['fal_api_key']) !== '') {
+                $current['fal_api_key'] = trim($in['fal_api_key']);
+            }
+            if (!empty($in['fal_api_key_clear'])) unset($current['fal_api_key']);
             if (isset($in['gemini_model']) && is_string($in['gemini_model'])) {
                 require_once __DIR__ . '/lib/Deblur.php';
                 if (isset(Deblur::GEMINI_MODELS[$in['gemini_model']])) $current['gemini_model'] = $in['gemini_model'];
@@ -879,7 +884,14 @@ try {
             if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') pf_json(['error' => 'POST required'], 405);
             $in = pf_input_json();
             pf_json(['ok' => true, 'batch' => Deblur::batchStart(is_array($in['ids'] ?? null) ? $in['ids'] : [], is_array($in['steps'] ?? null) ? $in['steps'] : [], !empty($in['ai']),
-                (string)($in['engine'] ?? 'local'), !empty($in['auto']))]);
+                (string)($in['engine'] ?? 'local'), !empty($in['auto']), is_array($in['fal'] ?? null) ? $in['fal'] : [])]);
+        }
+        case 'fal_check': {
+            // Settings > Fix blur's Check button: whether the saved fal.ai key works (a free request).
+            require_once __DIR__ . '/lib/Fal.php';
+            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') pf_json(['error' => 'POST required'], 405);
+            [$ok, $msg] = Fal::check();
+            pf_json(['ok' => $ok, 'message' => $msg]);
         }
         case 'batch_ai_available': {
             require_once __DIR__ . '/lib/Deblur.php';

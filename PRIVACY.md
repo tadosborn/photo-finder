@@ -59,8 +59,17 @@ watermark. Nothing is sent to Google unless you use this button, or choose cloud
 **Batches** run on this PC unless you choose otherwise under **Run** when you start one:
 **On this PC, then cloud AI** sends each photo's on-PC result to Gemini (and, to enlarge, each
 small photo), and **Cloud AI only** sends each photo itself, in the same way and under the same
-terms as the buttons above. The batch window shows how many requests that makes and roughly what
-Google will charge.
+terms as the buttons above. **Quick** sends each photo, colour-corrected on this PC first, to Gemini
+in the same way. The batch window shows how many requests that makes and roughly what Google will
+charge.
+
+**fal.ai** (optional, since 1.0.37; only in a **Quick** batch you start with **SeedVR2** or **Topaz
+Recover** ticked, and only with your own fal.ai API key, set in Settings > Fix blur): each photo
+(colour-corrected on this PC first, at its own size) is uploaded to fal.ai's file store and repaired
+there, by SeedVR2 for small and medium photos or by Topaz Labs' Topaz Recover for large ones.
+fal.ai's terms and privacy policy apply (linked from <https://fal.ai>), and Topaz Labs' for Topaz
+Recover, including how long fal.ai keeps uploaded files. **Check** in Settings
+sends only your key. The batch window shows roughly what fal.ai will charge.
 
 Either way, each version is saved as a new file next to the original as soon as it is made; the
 original changes only if you click **Replace the original**, and even then it is kept next to the new

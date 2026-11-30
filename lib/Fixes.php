@@ -71,7 +71,11 @@ final class Fixes {
             'up_local', 'up_local_2x' => [$enl, 'on this PC', ['enlarge']],
             'up_cloud'                => [$enl, 'by cloud AI', ['enlarge', 'cloud']],
             'color'                   => ['Colour corrected', 'on this PC', ['colour']],
-            default                   => self::allFixes((string)($job['label'] ?? ''), $engine, (array)($job['batch_steps'] ?? [])),
+            // fal.ai services (1.0.37): SeedVR2 also enlarges small photos; Topaz Recover keeps the size.
+            'seedvr'                  => ['Blur removed' . ($scale >= 1.5 ? ', enlarged ' . $scale . '×' : ''), 'by cloud AI (SeedVR2, fal.ai)',
+                                          $scale >= 1.5 ? ['blur', 'enlarge', 'cloud'] : ['blur', 'cloud']],
+            'topaz'                   => ['Blur removed', 'by cloud AI (Topaz Recover, fal.ai)', ['blur', 'cloud']],
+            default                  => self::allFixes((string)($job['label'] ?? ''), $engine, (array)($job['batch_steps'] ?? [])),
         };
         if (($job['size'] ?? '') === '4K' && str_contains($where, 'cloud AI')) $where .= ' at 4K';
         $set = is_array($job['settings'] ?? null) && ($kind === 'color' || str_starts_with($kind, 'fixed')) ? $job['settings'] : null;
