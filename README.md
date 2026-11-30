@@ -43,7 +43,10 @@ you can search instantly.
 - **Fix blur and Enlarge.** Makes a sharper version of a blurred photo, or a larger one of a small
   photo, with AI models that run on your PC (free; downloaded once, about 137 MB; Fix blur is best
   on camera shake), or optionally with Google Gemini and your own key (redraws the photo; a few
-  cents each), or the two in turn. Batches offer the same three ways under **Run**, and can let AI (Claude) pick each photo's best version and use it automatically (the original is always kept, and a version smaller than the original is never used automatically). Gemini draws at about 2,500 px, so batches leave larger photos out of cloud AI; in **Compare** you can send one you value, and it is drawn at 4K. Every version
+  cents each), or the two in turn. Batches offer these ways under **Remove blur and enlarge with**,
+  plus **Quick: this PC, then cloud AI** (colour corrected on your PC in seconds, cloud AI removes the
+  blur from that in one request, your PC enlarges the result; the slow blur fix on your PC never
+  runs), and can let AI (Claude) pick each photo's best version and use it automatically (the original is always kept, and a version smaller than the original is never used automatically). Gemini draws at about 2,500 px, so batches leave larger photos out of cloud AI; in **Compare** you can send one you value, and it is drawn at 4K. Every version
   is saved as a copy in an **Originals** folder inside the photo's folder (so the photo folders hold
   only the photos the gallery shows), and **Compare** shows them as large as the window
   allows (click one to see it alone and flip through them with the arrow keys). You can put the
@@ -57,8 +60,11 @@ you can search instantly.
 - **Enhance and rotate.** Colour, brightness and sharpness fixes from the photo view, and
   lossless quarter turns (R / Shift+R).
 - **Share.** From the photo view (S) or a selection in the gallery: Windows' share window (email,
-  nearby devices, Phone Link and other apps), Copy, or Download (several photos as a .zip). Full
-  size or smaller copies for email; the location is taken out unless you include it.
+  nearby devices, Phone Link and other apps), **Facebook**, **Text message**, Copy, or Download
+  (several photos as a .zip). Facebook and Text message save the photos to your Downloads folder
+  and open Facebook (a new tab: add them with Photo/video) or Phone Link's Messages (Image, then
+  Browse this PC; texts use the smaller copies, and Phone Link sends pictures from Android phones
+  only). Full size or smaller copies for email; the location is taken out unless you include it.
 - **People.** Finds the faces in your photos and recognises the people you name, on your PC only
   (open models, about 38 MB, downloaded once). Names already in your photos' metadata (digiKam,
   Lightroom, Picasa, Windows Photo Gallery) teach it from the start. "Who is this?" groups faces
@@ -73,7 +79,8 @@ you can search instantly.
   that photo. Choose how long each photo stays (2 s to 1 min), the transition (Random, or fade,
   fade through black, Ken Burns, slide in four directions, cover, wipe, circle, zoom in or out,
   blur, flip, none), captions (description, place and date) and whether videos play; full screen with
-  F. The choices are remembered.
+  F. The choices are remembered. The photo view has its own **Full screen** button (or Enter), with
+  the arrow keys, Info and the slideshow still working there.
 - **Details on / off.** The switch above the gallery shows each photo's description and file
   path under it, or the photos only; the photo view's **Info** button (or the I key) does the
   same for the description and details over a photo. Both are remembered.

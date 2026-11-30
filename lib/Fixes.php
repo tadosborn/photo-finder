@@ -108,11 +108,11 @@ final class Fixes {
             if (stripos($parts, 'colour') !== false) $steps[] = 'colour';
             if (stripos($parts, 'enlarged') !== false) $steps[] = 'enlarge';
             if (stripos($parts, 'cloud AI') !== false) $steps[] = 'cloud';
-            return [ucfirst($parts), stripos($parts, 'cloud AI') === false && $engine !== 'cloud' && $engine !== 'chain' ? 'on this PC' : '', $steps];
+            return [ucfirst($parts), stripos($parts, 'cloud AI') === false && !in_array($engine, ['cloud', 'chain', 'quick'], true) ? 'on this PC' : '', $steps];
         }
         // Which of the batch's fixes it holds is not recorded: the batch's own steps.
         foreach ($batchSteps as $s) $steps[] = ['deblur' => 'blur', 'color' => 'colour', 'enlarge' => 'enlarge'][$s] ?? null;
-        if ($engine === 'cloud' || $engine === 'chain') $steps[] = 'cloud';
+        if ($engine === 'cloud' || $engine === 'chain' || ($engine === 'quick' && in_array('deblur', $batchSteps, true))) $steps[] = 'cloud';
         return ['All fixes of its batch', '', array_values(array_filter($steps))];
     }
 

@@ -754,7 +754,7 @@ $apiKeySet = $settings['api_key'] !== '';
   <button type="button" id="selAllBtn">Select all</button>
   <button type="button" id="selInvertBtn">Invert selection</button>
   <button type="button" id="selClearBtn">Select none</button>
-  <button type="button" id="selShareBtn" title="Share the selected photos: email, nearby devices and other apps, or download them">Share selected…</button>
+  <button type="button" id="selShareBtn" title="Share the selected photos: Facebook, a text message, email, nearby devices and other apps, or download them">Share selected…</button>
   <button type="button" id="selFixBtn" title="Fix the selected photos one after another on this PC; each gets a copy next to it">Fix selected…</button>
   <span class="sel-spacer"></span>
   <button type="button" id="selDeleteBtn" class="danger">Delete selected</button>
@@ -1073,7 +1073,8 @@ $apiKeySet = $settings['api_key'] !== '';
     <button class="lb-faces-btn" id="lbFacesBtn" type="button" aria-pressed="false" title="Show who is in this photo, and name the faces (F)">👤 Faces</button>
     <button class="lb-faces-btn" id="lbInfoBtn" type="button" aria-pressed="true" title="Show or hide the description and photo details (I)">ℹ Info</button>
     <button class="lb-faces-btn" id="lbSlideBtn" type="button" title="Play a slideshow from this photo (P)">▶ Slideshow</button>
-    <button class="lb-share-btn" id="lbShareBtn" type="button" title="Share this photo: email, nearby devices and other apps, copy or download (S)">Share</button>
+    <button class="lb-faces-btn" id="lbFullBtn" type="button" title="Full screen (Enter)">⛶ Full screen</button>
+    <button class="lb-share-btn" id="lbShareBtn" type="button" title="Share this photo: Facebook, a text message, email, nearby devices and other apps, copy or download (S)">Share</button>
     <button class="lb-del-btn" id="lbDelBtn" type="button" title="Move this photo, with its saved versions and kept original, to the Recycle Bin (Del)">🗑 Delete</button>
     <button class="lb-edit-btn" id="lbEditBtn" type="button" title="Edit metadata (E)">✎ Edit</button>
     <button class="lb-close" id="lbClose" type="button" title="Close (Esc)">×</button>
@@ -1085,7 +1086,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <div class="tags" id="lbWhere"></div>
     <div class="tags" id="lbPath"></div>
     <div class="lb-details" id="lbDetails"></div>
-    <div class="tags" id="lbKeys" style="margin-top:8px; opacity:0.8;">Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · P: slideshow · E: edit · F: faces · S: share · Esc: close</div>
+    <div class="tags" id="lbKeys" style="margin-top:8px; opacity:0.8;">Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · P: slideshow · Enter: full screen · E: edit · F: faces · S: share · Esc: close</div>
   </div>
   <div class="lb-editor" id="lbEditor">
     <h3>Edit metadata <span class="manual-badge" id="lbManualBadge" style="display:none">manually edited — worker won't overwrite</span></h3>
@@ -1364,13 +1365,14 @@ $apiKeySet = $settings['api_key'] !== '';
 <dialog id="batchDlg" class="batch" aria-labelledby="bTitle">
   <h2 id="bTitle">Fix selected photos</h2>
   <p id="bCount"></p>
-  <label class="b-opt b-all"><input type="checkbox" id="bAll"> <span><strong>All fixes</strong> <span class="q-mute">(remove blur, then correct colour, then enlarge the small ones)</span></span></label>
+  <label class="b-opt b-all"><input type="checkbox" id="bAll"> <span><strong>All fixes</strong> <span class="q-mute" id="bAllOrder">(remove blur, then correct colour, then enlarge the small ones)</span></span></label>
   <label class="b-opt"><input type="checkbox" id="bDeblur"> <span>Remove blur <span class="b-where" id="bWhereDeblur"></span> <span class="q-mute">(best on camera shake; one to several minutes per photo on this PC)</span></span></label>
   <label class="b-opt"><input type="checkbox" id="bColor"> <span>Correct colour and brightness <span class="b-where">· on this PC</span> <span class="q-mute">(Enhance's Auto; seconds per photo)</span></span></label>
   <label class="b-opt"><input type="checkbox" id="bEnlarge"> <span>Enlarge small photos <span class="b-where" id="bWhereEnlarge"></span> <span class="q-mute">(on this PC up to 2,400 px; photos up to 1,200 px get both 4× and 2×; seconds per photo)</span></span></label>
   <fieldset class="b-engine" id="bEngineSet">
     <legend>Remove blur and enlarge with</legend>
     <label><input type="radio" name="bEngine" value="local"> <span><strong>This PC</strong> <span class="q-mute">(free, slower; nothing leaves your PC)</span></span></label>
+    <label><input type="radio" name="bEngine" value="quick"> <span><strong>Quick: this PC, then cloud AI</strong> <span class="q-mute">(colour corrected on this PC, then cloud AI removes the blur, then this PC enlarges the result; skips the slow blur fix on this PC; one cloud request, about $0.05 a photo)</span></span></label>
     <label><input type="radio" name="bEngine" value="cloud"> <span><strong>Cloud AI only</strong> <span class="q-mute">(Google Gemini: faster; about $0.05 for each blur fix or enlargement)</span></span></label>
     <label><input type="radio" name="bEngine" value="chain"> <span><strong>Both</strong> <span class="q-mute">(this PC first, then cloud AI on that result; both kept, to compare)</span></span></label>
     <div class="q-mute">Colour correction always runs on this PC; cloud AI never does it.</div>
@@ -1416,13 +1418,17 @@ $apiKeySet = $settings['api_key'] !== '';
   <label class="b-opt"><input type="checkbox" id="shLoc"> <span>Include the location <span class="q-mute">(where it was taken: GPS position and place names)</span></span></label>
   <p class="q-mute" id="shInfo" role="status" aria-live="polite"></p>
   <div class="b-status" id="shStatus" role="alert"></div>
+  <div class="b-row sh-to">
+    <button type="button" id="shFacebook" title="Save to your Downloads folder and open Facebook in a new tab, to add them to a post (Photo/video)">Facebook</button>
+    <button type="button" id="shText" title="Save smaller copies to your Downloads folder and open Phone Link's Messages, to add them to a text (Image, then Browse this PC)">Text message</button>
+    <button type="button" class="primary" id="shShare">Share…</button>
+  </div>
   <div class="b-row">
     <button type="button" id="shClose">Close</button>
     <button type="button" id="shCopy" title="Copy the picture, to paste into an email, a document or a chat">Copy</button>
     <button type="button" id="shDownload">Download</button>
-    <button type="button" class="primary" id="shShare">Share…</button>
   </div>
-  <p class="q-mute">Share… opens Windows' share window: email, nearby devices, Phone Link and the other apps on this PC that take photos. Unless "Include the location" is ticked, the photos go as copies with it taken out. Your photos themselves are never changed.</p>
+  <p class="q-mute">Share… opens Windows' share window: email, nearby devices, Phone Link and the other apps on this PC that take photos. Facebook and Text message save the photos to your Downloads folder and open Facebook or Phone Link's Messages, where you add them from Downloads. Unless "Include the location" is ticked, the photos go as copies with it taken out. Your photos themselves are never changed.</p>
 </dialog>
 <!-- ==== Enhance view (opened from the lightbox; lib/Enhance.php saves the full-size photo) ==== -->
 <dialog id="enhanceDlg" class="enhance" aria-labelledby="enhTitle">
@@ -2142,9 +2148,9 @@ function openLightbox(idx) {
   // Fix blur, Enhance, Rotate and Faces are for photos.
   ['#lbRotL', '#lbRotR', '#lbFixBtn', '#lbEnhBtn', '#lbFacesBtn'].forEach(s => { $(s).hidden = video; });
   $('#lbKeys').textContent = video
-    ? 'Arrow keys: navigate · Space: play / pause · I: toggle info · P: slideshow · E: edit · S: share · Esc: close'
-    : 'Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · P: slideshow · E: edit · F: faces · S: share · Esc: close';
-  $('#lbShareBtn').title = video ? 'Share this video: email, nearby devices and other apps, or download (S)' : 'Share this photo: email, nearby devices and other apps, copy or download (S)';
+    ? 'Arrow keys: navigate · Space: play / pause · I: toggle info · P: slideshow · Enter: full screen · E: edit · S: share · Esc: close'
+    : 'Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · P: slideshow · Enter: full screen · E: edit · F: faces · S: share · Esc: close';
+  $('#lbShareBtn').title = video ? 'Share this video: Facebook, email, nearby devices and other apps, or download (S)' : 'Share this photo: Facebook, a text message, email, nearby devices and other apps, copy or download (S)';
   $('#lbDelBtn').title = video ? 'Move this video to the Recycle Bin (Del)' : 'Move this photo, with its saved versions and kept original, to the Recycle Bin (Del)';
   $('#lbDesc').textContent = r.description || '';
   $('#lbFaces').textContent = r.faces ? '👤 people: ' + r.faces : '';
@@ -2385,6 +2391,8 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') { e.preventDefault(); navLightbox(1); }
   else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); lbSetInfo($('#lightbox').classList.contains('no-meta')); }
   else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); $('#lbSlideBtn').click(); }
+  // Enter: full screen, as in most photo viewers (F is Faces). On a focused button it presses the button.
+  else if (e.key === 'Enter' && !(t && /^(BUTTON|A|SELECT|SUMMARY)$/.test(t.tagName))) { e.preventDefault(); ssFull(); }
   else if (e.key === 'e' || e.key === 'E') { e.preventDefault(); openEditor(); }
   else if (e.key === ' ' && isVideoRow(lastResults[lbIndex])) {
     // Space plays and pauses a video (the browser does this only while its controls have focus).
@@ -2992,9 +3000,17 @@ function ssFull() {
 document.addEventListener('fullscreenchange', () => {
   $('#ssFull').textContent = document.fullscreenElement ? '⛶ Exit full screen' : '⛶ Full screen';
   $('#ssFull').title = (document.fullscreenElement ? 'Exit full screen' : 'Full screen') + ' (F)';
+  $('#lbFullBtn').textContent = $('#ssFull').textContent;
+  $('#lbFullBtn').title = (document.fullscreenElement ? 'Exit full screen' : 'Full screen') + ' (Enter)';
   if ($('#slideDlg').open) { ssPlaceCaption(); $('#slideDlg').focus(); }
 });
 $('#slideBtn').addEventListener('click', () => ssStart());
+$('#lbFullBtn').addEventListener('click', ssFull);
+// Full screen lasts while the photo view or the slideshow shows (one opens the other); closing both leaves it.
+function pfLeaveFullIfDone() {
+  setTimeout(() => { if (document.fullscreenElement && !$('#lightbox').open && !$('#slideDlg').open) document.exitFullscreen().catch(() => {}); }, 0);
+}
+$('#lightbox').addEventListener('close', pfLeaveFullIfDone);
 $('#lbSlideBtn').addEventListener('click', () => { const r = lastResults[lbIndex]; ssStart(r ? r.id : null); });
 $('#ssPrev').addEventListener('click', () => ssShow(ss.i - 1));
 $('#ssNext').addEventListener('click', () => ssShow(ss.i + 1));
@@ -3027,7 +3043,7 @@ $('#slideDlg').addEventListener('close', () => {
   clearTimeout(ss.timer); clearTimeout(ss.idle);
   ss.seq++;
   const v = $('#ssVideo'); v.pause(); v.removeAttribute('src'); v.hidden = true;
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  pfLeaveFullIfDone();
   // Started from the photo view: back to the photo the slideshow ended on, if it is in the gallery.
   const last = ss.list[ss.i]?.id;
   if (ss.returnTo && last) {
@@ -5908,10 +5924,13 @@ function bEstimate() {
   const { ids, rows } = bSelected();
   const engine = bEngine(), o = bs.opts || {};
   // Where each fix runs, the way chosen.
-  const where = { local: '· on this PC', cloud: '· by cloud AI', chain: '· on this PC, then cloud AI' }[engine];
+  const where = { local: '· on this PC', cloud: '· by cloud AI', chain: '· on this PC, then cloud AI', quick: '· by cloud AI, after colour' }[engine];
   $('#bWhereDeblur').textContent = where;
-  $('#bWhereEnlarge').textContent = engine === 'chain' ? '· on this PC and by cloud AI' : where;
-  const local = engine !== 'cloud', cloud = engine !== 'local';
+  $('#bWhereEnlarge').textContent = engine === 'chain' ? '· on this PC and by cloud AI' : engine === 'quick' ? '· on this PC, after the AI' : where;
+  $('#bAllOrder').textContent = engine === 'quick' ? '(correct colour, then remove blur by cloud AI, then enlarge the small ones)' : '(remove blur, then correct colour, then enlarge the small ones)';
+  // Where blur removal and enlarging run (quick: blur by cloud AI only, enlarging on this PC only).
+  const local = engine !== 'cloud' && engine !== 'quick', cloud = engine !== 'local';
+  const upLocal = engine !== 'cloud', upCloud = engine === 'cloud' || engine === 'chain';
   const cloudSide = o.cloud_side || 2048;
   let s = 0, calls = 0, cost = 0, big = 0;
   rows.forEach(r => {
@@ -5925,13 +5944,14 @@ function bEstimate() {
     }
     if ($('#bColor').checked) s += many ? 6 : 3;
     if ($('#bEnlarge').checked) {
-      if (local && Math.max(w, h) <= DB_ENLARGE_MAX) s += Math.ceil(w / 112) * Math.ceil(h / 112) * 0.25 * (many ? 2 : 1);
-      if (cloud && Math.max(w, h) < cloudSide) { s += 30 * (engine === 'cloud' && many ? 2 : 1); calls += engine === 'cloud' && many ? 2 : 1; cost += (o.up_cloud_price || 0.05) * (engine === 'cloud' && many ? 2 : 1); }
+      if (upLocal && Math.max(w, h) <= DB_ENLARGE_MAX) s += Math.ceil(w / 112) * Math.ceil(h / 112) * 0.25 * (many ? 2 : 1);
+      if (upCloud && Math.max(w, h) < cloudSide) { s += 30 * (engine === 'cloud' && many ? 2 : 1); calls += engine === 'cloud' && many ? 2 : 1; cost += (o.up_cloud_price || 0.05) * (engine === 'cloud' && many ? 2 : 1); }
     }
   });
   $('#bEngineNote').textContent = engine === 'local'
     ? 'Free: everything runs on this PC; nothing is sent anywhere.'
-    : (engine === 'chain' ? 'Removes blur on this PC first, then cloud AI redraws that result; small photos are enlarged both ways. Every version is kept, to compare.'
+    : (engine === 'quick' ? 'Colour is corrected on this PC in seconds, cloud AI (Google\x27s Gemini) removes the blur from that, and this PC enlarges the AI\x27s result. The slow blur fix on this PC does not run.'
+      : engine === 'chain' ? 'Removes blur on this PC first, then cloud AI redraws that result; small photos are enlarged both ways. Every version is kept, to compare.'
       : 'Removing blur and enlarging go to Google\'s Gemini (the photo is sent, as with "Try cloud AI"). Colour correction stays on this PC.')
       + ` Cloud AI: about ${calls.toLocaleString()} ${calls === 1 ? 'request' : 'requests'}, about $${cost.toFixed(2)}, billed to your Google account.`
       + (big && engine !== 'local' ? ` ${big.toLocaleString()} ${big === 1 ? 'photo is' : 'photos are'} over 2K: cloud AI would return ${big === 1 ? 'it' : 'them'} smaller, so the batch leaves ${big === 1 ? 'it' : 'them'} out of cloud AI. Choose the ones worth it in Compare (sent at 4K).` : '');
@@ -5956,12 +5976,12 @@ function bOpen(src) {
   $('#bEnlarge').checked = def.includes('enlarge');
   $('#bCount').textContent = `${ids.length.toLocaleString()} ${ids.length === 1 ? 'photo' : 'photos'} selected. Fixes to make, in this order:`;
   $('#bAi').checked = false;
-  bSetEngine(['local', 'chain', 'cloud'].includes(localStorage.getItem('pf.batchEngine')) ? localStorage.getItem('pf.batchEngine') : 'local');
+  bSetEngine(['local', 'chain', 'cloud', 'quick'].includes(localStorage.getItem('pf.batchEngine')) ? localStorage.getItem('pf.batchEngine') : 'local');
   $('#bAi').disabled = true;
   api('batch_ai_available').then(r => {
     bs.opts = r;
     // Cloud AI needs the Google Gemini key (the one Fix blur's "Try cloud AI" uses).
-    ['chain', 'cloud'].forEach(v => { document.querySelector(`input[name="bEngine"][value="${v}"]`).disabled = !r.cloud; });
+    ['chain', 'cloud', 'quick'].forEach(v => { document.querySelector(`input[name="bEngine"][value="${v}"]`).disabled = !r.cloud; });
     if (!r.cloud && bEngine() !== 'local') bSetEngine('local');
     $('#bAi').disabled = !r.available;
     $('#bAi').checked = !!r.available;
@@ -6023,6 +6043,13 @@ function shButtons(ready) {
   $('#shShare').disabled = !(ready && sh.files);
   $('#shDownload').disabled = !k;
   $('#shCopy').disabled = k !== 1;
+  $('#shFacebook').disabled = !k;
+  // Phone Link's Messages adds pictures (its Image button), so a set with a video is not texted.
+  const video = k && sh.set.files.some(f => /^video\//.test(f.type));
+  $('#shText').disabled = !k || video;
+  $('#shText').title = video
+    ? 'Phone Link\'s Messages adds pictures only: share videos with Share…, Facebook or Download'
+    : 'Save smaller copies to your Downloads folder and open Phone Link\'s Messages, to add them to a text (Image, then Browse this PC)';
 }
 const shUrl = (n, dl) => `api.php?action=share_file&token=${sh.set.token}&n=${n}${dl ? '&download=1' : ''}`;
 async function shPrepare() {
@@ -6102,6 +6129,49 @@ $('#shDownload').addEventListener('click', async () => {
   a.click();
   a.remove();
   $('#shInfo').textContent = many ? 'Making the .zip; it goes to your Downloads folder.' : 'Downloading to your Downloads folder.';
+});
+// Facebook and text messages take photos only from a file on this PC: facebook.com from its own
+// Photo/video picker, Phone Link's Messages from its Image button > Browse this PC (Microsoft:
+// a photo cannot be pasted into a text). So both save the photos to Downloads, each as its own
+// file (a .zip would have to be opened first), and open the place to add them. The browser asks
+// once before it saves several files in a row.
+function shSaveEach() {
+  sh.set.files.forEach((f, i) => setTimeout(() => {
+    const a = document.createElement('a');
+    a.href = shUrl(f.n, true);
+    a.download = f.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }, i * 300));
+}
+const shWhat = k => k === 1 ? (sh.set.files[0].type.startsWith('video/') ? 'video' : 'photo') : `${k.toLocaleString()} files`;
+$('#shFacebook').addEventListener('click', async () => {
+  // The tab opens straight from the click (later, the browser would block it).
+  window.open('https://www.facebook.com/', '_blank', 'noopener');
+  if (!(await shFresh())) return;
+  shSaveEach();
+  const k = sh.set.files.length;
+  $('#shInfo').textContent = `The ${shWhat(k)} ${k === 1 ? 'is' : 'are'} being saved to your Downloads folder. `
+    + `In Facebook (a new tab): start a post, choose Photo/video, and pick ${k === 1 ? 'it' : 'them'} from Downloads.`;
+});
+$('#shText').addEventListener('click', async () => {
+  // sms: is Phone Link's (it opens its Messages). It goes first, straight from the click.
+  const a = document.createElement('a');
+  a.href = 'sms:';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Texts go as MMS, which keep pictures small: the smaller copies, whatever Size says.
+  if ($('#shSize').value !== 'small') {
+    $('#shSize').value = 'small';
+    await shPrepare();
+  } else if (!(await shFresh())) return;
+  if (!sh.set || !sh.set.files.length) return;
+  shSaveEach();
+  const k = sh.set.files.length;
+  $('#shInfo').textContent = `Smaller ${k === 1 ? 'copy' : 'copies'} being saved to your Downloads folder. In Phone Link's Messages: start a message (New message), `
+    + `choose Image, then Browse this PC, and pick ${k === 1 ? 'it' : 'them'} from Downloads. (If Phone Link did not open, open it from the Start menu.)`;
 });
 // The clipboard takes a picture as PNG only, so the photo is drawn and converted here. (A copied
 // picture carries no metadata, so no location either.)

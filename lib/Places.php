@@ -139,9 +139,10 @@ final class Places {
         return implode(', ', $parts);
     }
 
-    private static function key(float $lat, float $lon): string {
-        return sprintf('%.4f,%.4f|', $lat, $lon) . self::version();
-    }
+    /** The place key of a row (its GPS to 4 places, then the list version), worked out by SQLite
+     *  everywhere: PHP's sprintf rounds some halfway values the other way (14.26315: 14.2631 in PHP,
+     *  14.2632 in SQLite), and a key that never matched was looked up again every minute (1.0.29). */
+    private const KEY_SQL = "printf('%.4f,%.4f|', lat, lon) || :v";
 
     /** Looks up and stores the place of photo row $r (id, lat, lon, place_city, place_state,
      *  place_country). Returns the new [city, state, country] (nulls for none) and whether they
@@ -149,9 +150,9 @@ final class Places {
     private static function apply(array $r): array {
         $p = self::lookup((float)$r['lat'], (float)$r['lon']);
         $new = array_map(static fn($x) => $x === '' ? null : $x, [$p['city'] ?? null, $p['state'] ?? null, $p['country'] ?? null]);
-        Db::get()->prepare('UPDATE images SET place_city = :c, place_state = :s, place_country = :n, place_cc = :cc, place_key = :k WHERE id = :id')
+        Db::get()->prepare('UPDATE images SET place_city = :c, place_state = :s, place_country = :n, place_cc = :cc, place_key = ' . self::KEY_SQL . ' WHERE id = :id')
             ->execute([':c' => $new[0], ':s' => $new[1], ':n' => $new[2], ':cc' => $p['cc'] ?? null,
-                       ':k' => self::key((float)$r['lat'], (float)$r['lon']), ':id' => $r['id']]);
+                       ':v' => self::version(), ':id' => $r['id']]);
         return [$new, $new !== [$r['place_city'] ?? null, $r['place_state'] ?? null, $r['place_country'] ?? null]];
     }
 
@@ -166,15 +167,18 @@ final class Places {
         $gone = $pdo->query("SELECT id FROM images WHERE place_key IS NOT NULL AND (lat IS NULL OR lon IS NULL)")->fetchAll(PDO::FETCH_COLUMN);
         $st = $pdo->prepare("SELECT id, lat, lon, place_city, place_state, place_country FROM images
             WHERE status = 'ok' AND lat IS NOT NULL AND lon IS NOT NULL
-              AND (place_key IS NULL OR place_key <> printf('%.4f,%.4f|', lat, lon) || :v) LIMIT :n");
+              AND (place_key IS NULL OR place_key <> " . self::KEY_SQL . ") LIMIT :n");
         $st->bindValue(':v', $v);
         $st->bindValue(':n', $max, PDO::PARAM_INT);
         $st->execute();
         $rows = $st->fetchAll(PDO::FETCH_ASSOC);
         if (!$rows && !$gone) return 0;
         $changed = 0;
+        // Described again with the place: photos in the gallery only. A kept original or a saved
+        // version (out of the gallery) gets the names, not a new description nobody sees (1.0.29
+        // re-described each one a fix made).
         $redo = $pdo->prepare("UPDATE images SET exported_at = NULL, export_error = NULL,
-            redescribe = CASE WHEN status = 'ok' AND COALESCE(description_manual, 0) = 0 THEN 1 ELSE redescribe END, error = NULL WHERE id = :id");
+            redescribe = CASE WHEN status = 'ok' AND COALESCE(description_manual, 0) = 0 AND gallery_hidden = 0 THEN 1 ELSE redescribe END, error = NULL WHERE id = :id");
         $pdo->beginTransaction();
         try {
             foreach ($gone as $id) {
@@ -201,11 +205,11 @@ final class Places {
      *  '' without GPS (or far from any town). Looked up now if not yet, as for a new photo. */
     public static function forPhoto(string $id): string {
         if (self::version() === '') return '';
-        $st = Db::get()->prepare('SELECT id, lat, lon, place_city, place_state, place_country, place_key FROM images WHERE id = :id');
-        $st->execute([':id' => $id]);
+        $st = Db::get()->prepare('SELECT id, lat, lon, place_city, place_state, place_country, place_key, ' . self::KEY_SQL . ' AS want FROM images WHERE id = :id');
+        $st->execute([':id' => $id, ':v' => self::version()]);
         $r = $st->fetch(PDO::FETCH_ASSOC);
         if (!$r || $r['lat'] === null || $r['lon'] === null) return '';
-        if ($r['place_key'] !== self::key((float)$r['lat'], (float)$r['lon'])) {
+        if ($r['place_key'] !== $r['want']) {
             [$new] = self::apply($r);
             [$r['place_city'], $r['place_state'], $r['place_country']] = $new;
         }

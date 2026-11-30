@@ -87,7 +87,7 @@ final class Deblur {
     public const BATCH_KINDS = ['local', 'color', 'up_local_2x', 'up_local', 'fixed_2x', 'fixed', 'cloud', 'chain', 'up_cloud'];
     /** How a batch fixes blur and enlarges: on this PC (free), on this PC then cloud AI (both kept,
      *  to compare), or cloud AI only. Colour correction is always on this PC. */
-    public const BATCH_ENGINES = ['local', 'chain', 'cloud'];
+    public const BATCH_ENGINES = ['local', 'chain', 'cloud', 'quick'];
     private const CLOUD_KINDS = ['cloud', 'chain', 'up_cloud'];
     public const SUFFIX = ['local' => 'deblurred', 'cloud' => 'restored', 'chain' => 'deblurred, restored',
                            'up_local' => 'enlarged', 'up_cloud' => 'AI enlarged', 'color' => 'enhanced', 'up_local_2x' => 'enlarged 2x',
@@ -533,14 +533,14 @@ final class Deblur {
     /** Photo file $src sent to Google's Gemini for $kind ('cloud' / 'chain': remove blur, 'up_cloud':
      *  enlarge), upright; $large (a photo over 2K) asks for the model's 4K size when it has one.
      *  Returns [JPEG bytes, getimagesize of them, model, size asked for]. */
-    private static function cloudImage(string $src, string $kind, bool $large = false): array {
+    private static function cloudImage(string $src, string $kind, bool $large = false, ?int $o = null): array {
         $s = pf_load_settings();
         $key = trim((string)($s['gemini_api_key'] ?? ''));
         if ($key === '') throw new RuntimeException('No Google Gemini API key is set.');
         $model = $kind === 'up_cloud' ? self::upCloudModel() : self::cloudModel();
         $big = $large && isset(self::GEMINI_MODELS[$model]['large']);
         $size = $big ? self::GEMINI_MODELS[$model]['large']['size'] : self::GEMINI_MODELS[$model]['size'];
-        [$jpeg, $w, $h] = self::cloudInput($src, $big ? self::CLOUD_MAX_SIDE_4K : self::CLOUD_MAX_SIDE);
+        [$jpeg, $w, $h] = self::cloudInput($src, $big ? self::CLOUD_MAX_SIDE_4K : self::CLOUD_MAX_SIDE, $o);
         $body = [
             'model' => $model,
             'input' => [
@@ -600,11 +600,13 @@ final class Deblur {
     /** The photo as a JPEG of at most CLOUD_MAX_SIDE px, turned the way it is shown (its EXIF
      *  Orientation applied), so the AI sees it upright and draws it upright; save() then marks
      *  the result Orientation 1. */
-    private static function cloudInput(string $path, int $max = self::CLOUD_MAX_SIDE): array {
+    private static function cloudInput(string $path, int $max = self::CLOUD_MAX_SIDE, ?int $o = null): array {
         $info = @getimagesize($path);
         if (!$info) throw new RuntimeException('This photo cannot be read.');
         [$w, $h] = $info;
-        $o = self::orientation($path);
+        // $o: the rotation to apply when the file itself does not say (a file made on this PC from a
+        // rotated original carries no EXIF; the caller passes the original's Orientation).
+        $o ??= self::orientation($path);
         if ($o === 1 && $info[2] === IMAGETYPE_JPEG && max($w, $h) <= $max && filesize($path) < 12_000_000) {
             return [(string)file_get_contents($path), $w, $h];
         }
@@ -694,7 +696,9 @@ final class Deblur {
         $args = ['-n', '-TagsFromFile', pf_norm_path($path), '-all:all', '-unsafe', '-ICC_Profile', '-IPTC:CodedCharacterSet',
                  '--XMP-hdrgm:all', '--XMP-GContainer:all', '--XMP-GCamera:all', '--ThumbnailImage', '--PreviewImage',
                  '-ExifIFD:ExifImageWidth=' . $w, '-ExifIFD:ExifImageHeight=' . $h];
-        if (in_array($kind, self::CLOUD_KINDS, true)) $args[] = '-IFD0:Orientation=1';
+        // So are batch versions made from a cloud result (job 'upright': "All fixes" after cloud AI,
+        // the quick way), whatever their kind.
+        if (in_array($kind, self::CLOUD_KINDS, true) || !empty($job['upright'])) $args[] = '-IFD0:Orientation=1';
         array_push($args, '-m', '-overwrite_original', pf_norm_path($tmp));
         file_put_contents($argFile, implode("\n", $args) . "\n");
         [$exit, $stdout, $stderr] = pf_run_cmd([$tool, '-charset', 'filename=UTF8', '-@', $argFile]);
@@ -813,14 +817,14 @@ final class Deblur {
         if (!in_array($engine, self::BATCH_ENGINES, true)) throw new InvalidArgumentException('Unknown way to run the batch.');
         $b = self::batchStatus();
         if ($b && ($b['state'] ?? '') === 'running') throw new RuntimeException('A batch is already running. Wait for it to finish, or stop it in Queue.');
-        $local = $engine !== 'cloud';
+        $local = $engine !== 'cloud' && $engine !== 'quick';   // blur removed on this PC
         if ($local && in_array('deblur', $steps, true) && !self::isReady()) {
             throw new RuntimeException('Removing blur on this PC is not set up yet: open "Fix blur" on any one photo first (a one-time download).');
         }
-        if ($local && in_array('enlarge', $steps, true) && !self::isUpscaleReady()) {
+        if ($engine !== 'cloud' && in_array('enlarge', $steps, true) && !self::isUpscaleReady()) {
             throw new RuntimeException('Enlarging on this PC is not set up yet: open "Enlarge" on any one small photo first (a one-time download).');
         }
-        if ($engine !== 'local' && array_intersect(['deblur', 'enlarge'], $steps) && !self::hasCloudKey()) {
+        if ($engine !== 'local' && array_intersect($engine === 'quick' ? ['deblur'] : ['deblur', 'enlarge'], $steps) && !self::hasCloudKey()) {
             throw new RuntimeException('Cloud AI uses your Google Gemini API key: enter it in Settings, or run the batch on this PC.');
         }
         if ($ai && !self::aiAvailable()) {
@@ -932,15 +936,21 @@ final class Deblur {
         $prog = "$work/$id-progress.json";
         $orig = (string)$row['path'];
         $t0 = time();
-        $out = [];     // kind => [file, label]
+        $out = [];     // kind => [file, label, colour settings, upright (made from a cloud AI result)]
         $notes = [];
         $deblur = fn(string $in, string $to, string $step) => self::runPython(
             [self::python(), '-I', PF_ROOT . '/deblur.py', self::model(), $in, $to, $prog], $prog, $step, $tick);
         $enlarge = fn(string $in, string $to, int $scale, string $step) => self::runPython(
             [self::python(), '-I', PF_ROOT . '/enlarge.py', self::upscaleModel(), $in, $to, $prog, (string)$scale], $prog, $step, $tick);
-        $cloud = function (string $in, string $kind, string $to, string $step) use ($tick): void {
+        // Rotation: files made on this PC keep the original's stored pixel orientation and carry
+        // no EXIF, so a cloud step on one is told the original's Orientation ($rot) and gets the
+        // photo upright; on a cloud result (already upright), 1. Everything made from a cloud
+        // result is upright and saved so ($out[kind][3], job 'upright'). (1.0.34 and earlier
+        // sent such files sideways, and saved "All fixes" after cloud AI turned a quarter turn.)
+        $rot = self::orientation($orig);
+        $cloud = function (string $in, string $kind, string $to, string $step, ?int $o = null) use ($tick): void {
             if (!$tick($step)) throw new DeblurCancelled();
-            file_put_contents($to, self::cloudImage($in, $kind)[0]);
+            file_put_contents($to, self::cloudImage($in, $kind, false, $o)[0]);
         };
         // A photo over 2K would come back smaller from cloud AI: the user decides on those one by one
         // (Compare, at 4K), so a batch leaves them out of cloud AI.
@@ -950,6 +960,40 @@ final class Deblur {
             $notes[] = "over 2K ({$bw}×{$bh}), so not sent to cloud AI: choose it in Compare if it is worth it";
         }
 
+        if ($engine === 'quick') {
+            // Quick (1.0.35): colour on this PC (seconds), then cloud AI removes the blur from that
+            // (one request), then this PC enlarges the AI's result (seconds). The slow blur removal on
+            // this PC never runs. The cloud AI gets the corrected colour to work from, and enlarging
+            // comes last, at the size the AI works at, so nothing the enlarger invents is redrawn.
+            $cur = $orig; $parts = []; $fixSet = null; $up = false;
+            if (in_array('color', $steps, true)) {
+                if (!$tick('correcting colour')) throw new DeblurCancelled();
+                $cp = self::autoColour($orig, "$work/$id-c.jpg");
+                if ($cp) { $out['color'] = ["$work/$id-c.jpg", 'colour corrected', $cp]; $cur = "$work/$id-c.jpg"; $parts[] = 'colour corrected'; $fixSet = $cp; }
+                else $notes[] = 'colour already fine';
+            }
+            if (in_array('deblur', $steps, true) && !$big) {
+                $cloud($cur, 'cloud', "$work/$id-dc.jpg", $cur === $orig ? 'cloud AI removing blur' : 'cloud AI removing blur from the colour-corrected photo', $rot);
+                $out['cloud'] = ["$work/$id-dc.jpg", $cur === $orig ? 'blur removed by cloud AI' : 'colour corrected, then blur removed by cloud AI'];
+                $cur = "$work/$id-dc.jpg"; $up = true;
+                $parts[] = 'blur removed by cloud AI';
+            }
+            if (in_array('enlarge', $steps, true)) {
+                $e = self::enlargeInfo(['path' => $orig]);
+                if ($e['ok']) {
+                    $enlarge($orig, "$work/$id-e.jpg", $e['scale'], 'enlarging');
+                    $out['up_local'] = ["$work/$id-e.jpg", 'enlarged ' . $e['scale'] . '×'];
+                } else $notes[] = 'already large, not enlarged';
+                $e2 = $cur !== $orig ? self::enlargeInfo(['path' => $cur]) : ['ok' => false];
+                if ($e2['ok']) {
+                    $enlarge($cur, "$work/$id-f.jpg", $e2['scale'], 'all fixes: enlarging the result');
+                    $cur = "$work/$id-f.jpg";
+                    $parts[] = 'enlarged ' . $e2['scale'] . '×';
+                }
+            }
+            if (!$out) return ['state' => 'skipped', 'note' => ucfirst(implode('; ', $notes) ?: 'nothing to change') . '.'];
+            if (count($parts) > 1) $out['fixed'] = [$cur, implode(', ', $parts), $fixSet, $up];
+        } else {
         // Each fix on its own (on this PC, then cloud AI on that result, or cloud AI only).
         if (in_array('deblur', $steps, true)) {
             if ($engine !== 'cloud') {
@@ -959,7 +1003,7 @@ final class Deblur {
             if ($big) {
                 // over 2K: no cloud AI (see above)
             } elseif ($engine === 'chain') {
-                $cloud("$work/$id-d.jpg", 'chain', "$work/$id-dx.jpg", 'cloud AI on the result from this PC');
+                $cloud("$work/$id-d.jpg", 'chain', "$work/$id-dx.jpg", 'cloud AI on the result from this PC', $rot);
                 $out['chain'] = ["$work/$id-dx.jpg", 'blur removed, then redrawn by cloud AI'];
             } elseif ($engine === 'cloud') {
                 $cloud($orig, 'cloud', "$work/$id-dc.jpg", 'cloud AI removing blur');
@@ -991,6 +1035,7 @@ final class Deblur {
             $blur = $big ? 'local' : ($engine === 'cloud' ? 'cloud' : ($engine === 'chain' ? 'chain' : 'local'));   // the blur fix the chosen way gave
             $cur = $out[$blur][0] ?? '';
             $parts = $cur !== '' ? [$out[$blur][1]] : [];
+            $up = $cur !== '' && $blur !== 'local';   // a cloud AI result is upright; files made on this PC are not
             $fixSet = null;   // the all-fixes version's colour settings
             if (isset($out['color'])) {
                 if ($cur === '') {
@@ -1005,23 +1050,24 @@ final class Deblur {
                 }
             }
             if ($engine === 'cloud' && isset($out['up_cloud']) && $cur !== '') {
-                $cloud($cur, 'up_cloud', "$work/$id-f.jpg", 'all fixes: cloud AI enlarging');
-                $cur = "$work/$id-f.jpg";
+                $cloud($cur, 'up_cloud', "$work/$id-f.jpg", 'all fixes: cloud AI enlarging', $up ? 1 : $rot);
+                $cur = "$work/$id-f.jpg"; $up = true;
                 $parts[] = $out['up_cloud'][1];
             } elseif (isset($out['up_local']) && $cur !== '' && self::enlargeInfo(['path' => $cur])['ok']) {
                 $enlarge($cur, "$work/$id-f.jpg", self::enlargeInfo(['path' => $cur])['scale'], 'all fixes: enlarging');
                 $cur = "$work/$id-f.jpg";
                 $parts[] = $out['up_local'][1];
             }
-            if (count($parts) > 1) $out['fixed'] = [$cur, implode(', ', $parts), $fixSet];
+            if (count($parts) > 1) $out['fixed'] = [$cur, implode(', ', $parts), $fixSet, $up];
         }
+        }   // (the quick way above, or the others)
 
         // Best size: a 4x enlargement also gets its 2x size (made from the 4x), to choose between.
         if (str_ends_with($out['up_local'][1] ?? '', '4×')) {
             foreach (['up_local' => 'up_local_2x', 'fixed' => 'fixed_2x'] as $k4 => $k2) {
                 if (!isset($out[$k4]) || !str_ends_with($out[$k4][1], '4×')) continue;
                 self::halfSize($out[$k4][0], "$work/$id-$k2.jpg");
-                $out[$k2] = ["$work/$id-$k2.jpg", substr($out[$k4][1], 0, -strlen('4×')) . '2×', $out[$k4][2] ?? null];
+                $out[$k2] = ["$work/$id-$k2.jpg", substr($out[$k4][1], 0, -strlen('4×')) . '2×', $out[$k4][2] ?? null, $out[$k4][3] ?? false];
             }
         }
         $out = array_filter(array_merge(array_fill_keys(self::BATCH_KINDS, null), $out));
@@ -1040,7 +1086,7 @@ final class Deblur {
             self::writeJson(self::jobFile($id, $kind, 'json'), [
                 'state' => 'done', 'started' => $t0, 'seconds' => time() - $t0, 'width' => (int)$w, 'height' => (int)$h, 'updated' => time(),
                 'batch' => $batchId, 'batch_steps' => $steps, 'batch_engine' => $engine, 'label' => 'Batch: ' . $title,
-            ] + (!empty($o[2]) ? ['settings' => $o[2]] : []));
+            ] + (!empty($o[2]) ? ['settings' => $o[2]] : []) + (!empty($o[3]) ? ['upright' => true] : []));
             try {
                 $res = self::save($row, $kind, 'copy');
             } finally {
