@@ -209,16 +209,23 @@ function pf_curl_tls(CurlHandle $ch): void {
 }
 
 function pf_run_cmd(array $cmd): array {
-    $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-    $proc = proc_open($cmd, $descriptors, $pipes, null, null, ['bypass_shell' => true]);
-    if (!is_resource($proc)) return [-1, '', 'proc_open failed'];
-    fclose($pipes[0]);
-    $stdout = stream_get_contents($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $exit = proc_close($proc);
-    return [(int)$exit, (string)$stdout, (string)$stderr];
+    // Output and errors go to files, not pipes. Reading two pipes one after the other deadlocks as
+    // soon as the program fills the second one (a few KB on Windows) while this waits on the first:
+    // Embed metadata hung that way on batches of 25 photos whose ExifTool warnings filled stderr
+    // (1.0.37; stream_select cannot watch pipes on Windows).
+    $out = tempnam(sys_get_temp_dir(), 'pf_o_');
+    $err = tempnam(sys_get_temp_dir(), 'pf_e_');
+    if ($out === false || $err === false) return [-1, '', 'no temporary file'];
+    try {
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['file', $out, 'w'], 2 => ['file', $err, 'w']], $pipes, null, null, ['bypass_shell' => true]);
+        if (!is_resource($proc)) return [-1, '', 'proc_open failed'];
+        fclose($pipes[0]);
+        $exit = proc_close($proc);
+        return [(int)$exit, (string)@file_get_contents($out), (string)@file_get_contents($err)];
+    } finally {
+        @unlink($out);
+        @unlink($err);
+    }
 }
 
 /**

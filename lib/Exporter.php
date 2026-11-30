@@ -206,20 +206,11 @@ final class Exporter {
         return trim(substr($output, 0, 200));
     }
 
+    /** ExifTool's output and warnings through files (pf_run_cmd): reading them from two pipes in turn
+     *  hung a batch whose warnings filled the second pipe (1.0.37). */
     private function run(array $cmd): array {
-        $descriptors = [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ];
-        $proc = proc_open($cmd, $descriptors, $pipes, null, null, ['bypass_shell' => true]);
-        if (!is_resource($proc)) throw new RuntimeException('Failed to launch exiftool');
-        fclose($pipes[0]);
-        $stdout = stream_get_contents($pipes[1]);
-        $stderr = stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $exit = proc_close($proc);
-        return [$exit, (string)$stdout, (string)$stderr];
+        [$exit, $stdout, $stderr] = pf_run_cmd($cmd);
+        if ($exit === -1 && $stderr === 'proc_open failed') throw new RuntimeException('Failed to launch exiftool');
+        return [$exit, $stdout, $stderr];
     }
 }
