@@ -1412,7 +1412,9 @@ final class Deblur {
     /** Photos of batch $batchId the user decided to keep as they were: id => time. */
     private static function batchKept(string $batchId): array {
         $r = json_decode((string)@file_get_contents(self::replacedFileFor($batchId)), true);
-        return is_array($r) && ($r['batch'] ?? '') === $batchId && is_array($r['kept'] ?? null) ? $r['kept'] : [];
+        if (!is_array($r) || ($r['batch'] ?? '') !== $batchId || !is_array($r['kept'] ?? null)) return [];
+        // Never both: a photo replaced after it was kept counts as replaced (records before 1.0.41).
+        return array_diff_key($r['kept'], is_array($r['items'] ?? null) ? $r['items'] : []);
     }
 
     /** Photos $ids of the current batch keep their originals: off the review list. */
@@ -1460,7 +1462,8 @@ final class Deblur {
                 if ($vr && is_file((string)$vr['path'])) $picks[] = ['id' => (string)$it['id'], 'kind' => $k];
             }
         }
-        $done = $all ? $finished : $pending;
+        // Every photo, the ones waiting for a choice first (or, $all false, only those).
+        $done = $all ? array_merge($pending, array_values(array_filter($finished, fn($i) => isset($replaced[(string)$i['id']]) || isset($kept[(string)$i['id']])))) : $pending;
         $page = max(0, min($page, intdiv(max(0, count($done) - 1), $per)));
         $items = [];
         foreach (array_slice($done, $page * $per, $per) as $it) {
@@ -1520,7 +1523,8 @@ final class Deblur {
                 $results[] = ['id' => $id, 'ok' => false, 'error' => $e->getMessage()];
             }
         }
-        self::writeJson(self::replacedFileFor((string)$b['id']), ['batch' => $b['id'], 'items' => $rep, 'kept' => self::batchKept((string)$b['id'])]);
+        // A photo replaced now is no longer "kept as it was" (it may have been, by the AI pick).
+        self::writeJson(self::replacedFileFor((string)$b['id']), ['batch' => $b['id'], 'items' => $rep, 'kept' => array_diff_key(self::batchKept((string)$b['id']), $rep)]);
         return ['results' => $results, 'stats' => Db::stats()];
     }
 
@@ -1602,22 +1606,31 @@ final class Deblur {
             if (!preg_match('/^([a-f0-9]{8})\.json$/', basename($f), $m) || in_array($m[1], $cl['batches'], true)) continue;
             $b = json_decode((string)@file_get_contents($f), true);
             if (!is_array($b) || ($batch && ($batch['id'] ?? '') === $m[1])) continue;
-            $count = array_count_values(array_map(fn($i) => (string)($i['state'] ?? ''), $b['items'] ?? []));
-            $replaced = self::batchReplaced($m[1]);
-            $kept = self::batchKept($m[1]);
-            $waiting = 0;
-            foreach ($b['items'] ?? [] as $i) {
-                $iid = (string)($i['id'] ?? '');
-                if (($i['state'] ?? '') === 'done' && !empty($i['versions']) && !isset($replaced[$iid]) && !isset($kept[$iid])) $waiting++;
-            }
-            $history[] = ['id' => $m[1], 'steps' => $b['steps'] ?? [], 'engine' => $b['engine'] ?? 'local', 'fal' => $b['fal'] ?? [],
-                          'state' => $b['state'] ?? '', 'started' => (int)($b['started'] ?? 0), 'finished' => (int)($b['finished'] ?? $b['updated'] ?? 0),
-                          'done' => (int)($count['done'] ?? 0), 'skipped' => (int)($count['skipped'] ?? 0), 'error' => (int)($count['error'] ?? 0),
-                          'not_done' => (int)($count['cancelled'] ?? 0) + (int)($count['queued'] ?? 0),
-                          'replaced' => count($replaced), 'kept' => count($kept), 'waiting' => $waiting];
+            $history[] = self::batchSummary($b);
         }
+        // The current batch, finished, is listed like the earlier ones (Queue's one Batches list, 1.0.41).
+        if ($batch && ($batch['state'] ?? '') !== 'running') $history[] = self::batchSummary($batch);
         usort($history, fn($a, $b) => $b['started'] <=> $a['started']);
         return ['jobs' => array_slice($jobs, 0, 100), 'batch' => $batch, 'history' => $history, 'active' => $active];
+    }
+
+    /** One batch in a line, for Queue: what it did, how many were fixed, replaced, kept, and how
+     *  many still wait for the user's choice. */
+    private static function batchSummary(array $b): array {
+        $id = (string)($b['id'] ?? '');
+        $count = array_count_values(array_map(fn($i) => (string)($i['state'] ?? ''), $b['items'] ?? []));
+        $replaced = self::batchReplaced($id);
+        $kept = self::batchKept($id);
+        $waiting = 0;
+        foreach ($b['items'] ?? [] as $i) {
+            $iid = (string)($i['id'] ?? '');
+            if (($i['state'] ?? '') === 'done' && !empty($i['versions']) && !isset($replaced[$iid]) && !isset($kept[$iid])) $waiting++;
+        }
+        return ['id' => $id, 'steps' => $b['steps'] ?? [], 'engine' => $b['engine'] ?? 'local', 'fal' => $b['fal'] ?? [],
+                'state' => $b['state'] ?? '', 'started' => (int)($b['started'] ?? 0), 'finished' => (int)($b['finished'] ?? $b['updated'] ?? 0),
+                'done' => (int)($count['done'] ?? 0), 'skipped' => (int)($count['skipped'] ?? 0), 'error' => (int)($count['error'] ?? 0),
+                'not_done' => (int)($count['cancelled'] ?? 0) + (int)($count['queued'] ?? 0),
+                'replaced' => count($replaced), 'kept' => count($kept), 'waiting' => $waiting, 'note' => (string)($b['note'] ?? '')];
     }
 
     /** What Queue's lists leave out: ['jobs' => ["<id>-<kind>" => when cleared], 'batches' => [ids]]. */

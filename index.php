@@ -588,6 +588,8 @@ $apiKeySet = $settings['api_key'] !== '';
   .rv-pick[aria-pressed="true"] { border-color: var(--accent); background: #24324d; }
   /* Never faded (the global button:disabled is half opacity): a photo must be seen clearly. */
   .rv-pick:disabled { cursor: default; opacity: 1; }
+  .rv-only { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .rv-only[hidden] { display: none; }
   .rv-missing { display: flex; align-items: center; justify-content: center; width: 176px; height: 132px; border-radius: 4px; background: #000; color: var(--mute); font-size: 12px; }
   .rv-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; }
   .rv-foot .spacer { flex: 1; }
@@ -1351,15 +1353,14 @@ $apiKeySet = $settings['api_key'] !== '';
   </div>
   <div class="q-body">
     <section class="q-sec" id="qBatch" hidden>
-      <h3>Batch</h3>
+      <h3>Batches</h3>
+      <div id="qBatchLive" hidden>
       <div class="q-line" id="qBatchLine"></div>
       <progress id="qBatchProg" max="100" value="0" aria-label="Batch progress"></progress>
       <div class="q-line q-mute" id="qBatchCounts"></div>
-      <div class="q-actions"><button type="button" id="qReviewBtn">Review all results</button> <button type="button" id="qStopBtn">Stop the batch</button> <button type="button" id="qClearBatchBtn" title="Take this finished batch off the list. The photos and their versions stay, and Compare still shows them.">Clear from the list</button></div>
+      <div class="q-actions"><button type="button" id="qReviewBtn">Review the results so far</button> <button type="button" id="qStopBtn">Stop the batch</button></div>
       <div class="q-list" id="qBatchList"></div>
-    </section>
-    <section class="q-sec" id="qHist" hidden>
-      <h3>Earlier batches</h3>
+      </div>
       <div class="q-list" id="qHistList"></div>
     </section>
     <section class="q-sec">
@@ -1386,7 +1387,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <span class="q-mute" id="rvPage"></span>
     <button type="button" id="rvNext">Next ›</button>
     <span class="spacer"></span>
-    <button type="button" id="rvShowDone" aria-pressed="false" title="Also list the photos already replaced or kept">Show done</button>
+    <label class="rv-only" id="rvOnlyRow"><input type="checkbox" id="rvOnlyWaiting"> <span id="rvOnlyText">Only the ones waiting for a choice</span></label>
     <span id="rvChosen" role="status"></span>
     <button type="button" id="rvAllAi" title="Replace every waiting photo's original with the version the AI picked, on every page (each original is kept beside its photo)">Use every AI pick</button>
     <button type="button" id="rvKeepRest" title="The photos with no version chosen keep their originals and leave this list">Keep the rest</button>
@@ -5699,17 +5700,19 @@ function qRender(d) {
   qBadge(d.active || 0);
   $('#qSub').textContent = d.active ? `${d.active} in progress` : 'Nothing in progress';
   const b = d.batch;
-  $('#qBatch').hidden = !b;
+  const hist = d.history || [];
+  const live = !!b && b.state === 'running';
+  $('#qBatch').hidden = !live && !hist.length;
+  $('#qBatchLive').hidden = !live;
   qs.batchId = b ? b.id : '';
-  if (b) {
-    $('#qClearBatchBtn').hidden = b.state === 'running';
+  if (live) {
     const t = qBatchText(b);
     $('#qBatchLine').textContent = t.line;
     $('#qBatchProg').hidden = b.state !== 'running';
     $('#qBatchProg').value = t.total ? Math.round(100 * t.finished / t.total) : 0;
     $('#qBatchCounts').textContent = `${t.c.done.toLocaleString()} fixed · ${t.c.skipped} unchanged · ${t.c.error} failed · ${t.c.queued.toLocaleString()} waiting`
       + (b.already ? ` · ${b.already} left out (already fixed this way)` : '')
-      + '. Every version is saved as a copy next to its original. "Review all results" shows every photo with its versions on one page, to choose which originals to replace; "Compare" shows one photo\'s versions large.';
+      + '. Every version is saved as a copy in the photo\'s Originals folder; "Review the results so far" shows each finished photo with its versions.';
     $('#qReviewBtn').hidden = !t.c.done;
     const stop = $('#qStopBtn');
     stop.hidden = b.state !== 'running' || !!b.cancelling;
@@ -5738,16 +5741,15 @@ function qRender(d) {
       list.appendChild(more);
     }
   }
-  // Earlier batches (Deblur::batchArchive), newest first: each can still be reviewed, or cleared.
-  const hist = d.history || [];
-  $('#qHist').hidden = !hist.length;
+  // Every finished batch, newest first (Deblur::batchSummary): Review opens it, × takes it off the list.
   const hl = $('#qHistList');
   hl.textContent = '';
   hist.forEach(h => {
     const steps = (h.steps || []).map(s => QB_STEP[s] || s).join(', ');
     const what = `${QB_ENGINE[h.engine] || h.engine}: ${steps}. ${h.done.toLocaleString()} fixed`
       + (h.skipped ? `, ${h.skipped} unchanged` : '') + (h.error ? `, ${h.error} failed` : '') + (h.not_done ? `, ${h.not_done} not done` : '')
-      + (h.replaced ? `; ${h.replaced} replaced` : '') + (h.waiting ? `; ${h.waiting} waiting for your choice` : '') + '.';
+      + (h.replaced ? `; ${h.replaced} replaced` : '') + (h.kept ? `; ${h.kept} kept as they were` : '')
+      + (h.waiting ? `; ${h.waiting} waiting for your choice` : (h.done ? '; nothing waiting' : '')) + '.';
     hl.appendChild(qRow(qWhen(h.started), 'Batch started ' + qWhen(h.started), what, false, h.done ? 'Review' : '',
       () => rvOpen(h.id, h.started), () => qClear({ batch: h.id })));
   });
@@ -5795,7 +5797,6 @@ $('#queueBtn').addEventListener('click', qOpen);
 $('#qClose').addEventListener('click', () => $('#queueDlg').close());
 $('#queueDlg').addEventListener('keydown', e => e.stopPropagation());
 $('#queueDlg').addEventListener('close', () => { qs.stopArmed = false; qTick(); });
-$('#qClearBatchBtn').addEventListener('click', () => { if (qs.batchId) qClear({ batch: qs.batchId }); });
 $('#qClearJobsBtn').addEventListener('click', () => qClear({ jobs: 'finished' }));
 $('#qStopBtn').addEventListener('click', async () => {
   if (!qs.stopArmed) { qs.stopArmed = true; $('#qStopBtn').textContent = 'Click again to stop'; return; }
@@ -5839,7 +5840,7 @@ function rvRender() {
   if (!d || !d.items.length) {
     body.innerHTML = '<div class="q-line q-mute"></div>';
     body.firstChild.textContent = d && d.resolved && !rv.all
-      ? `Every photo in this batch is decided: ${d.replaced.toLocaleString()} replaced, ${d.kept.toLocaleString()} kept as they were. "Show done" lists them.`
+      ? `Every photo in this batch is decided: ${d.replaced.toLocaleString()} replaced, ${d.kept.toLocaleString()} kept as they were. Untick “Only the ones waiting for a choice” to see them.`
       : 'No finished photos in this batch yet.';
   }
   (d ? d.items : []).forEach(it => {
@@ -5920,7 +5921,8 @@ function rvRender() {
   $('#rvPage').textContent = d ? `Page ${d.page + 1} of ${pages} (${d.total.toLocaleString()} photos)` : '';
   $('#rvPrev').disabled = !d || d.page <= 0;
   $('#rvNext').disabled = !d || d.page >= pages - 1;
-  $('#rvSub').textContent = d ? `${d.pending.toLocaleString()} waiting for a decision` + (d.resolved ? `, ${d.resolved.toLocaleString()} done` : '') + '. Click a version to choose it for that photo; click the original to keep it.' : '';
+  $('#rvSub').textContent = d ? `${(d.pending + d.resolved).toLocaleString()} ${d.pending + d.resolved === 1 ? 'photo' : 'photos'}: ${d.pending.toLocaleString()} waiting for your choice, ${d.replaced.toLocaleString()} replaced, ${d.kept.toLocaleString()} kept as they were.`
+    + (d.pending ? ' Click a version to choose it, or the original to keep it.' : '') + (d.resolved ? ' “Change or restore…” on a decided photo opens Compare.' : '') : '';
   rvFoot();
 }
 // The photos waiting for a decision that no version is chosen for (all pages).
@@ -5934,9 +5936,9 @@ function rvFoot() {
   $('#rvKeepRest').hidden = !rest;
   $('#rvKeepRest').disabled = rv.busy;
   if (!$('#rvKeepRest').classList.contains('confirm-armed')) $('#rvKeepRest').textContent = `Keep the rest (${rest.toLocaleString()})`;
-  $('#rvShowDone').hidden = !d || !d.resolved;
-  $('#rvShowDone').setAttribute('aria-pressed', String(rv.all));
-  $('#rvShowDone').textContent = rv.all ? 'Hide done' : `Show done (${d ? d.resolved.toLocaleString() : 0})`;
+  $('#rvOnlyRow').hidden = !d || !d.resolved;
+  $('#rvOnlyWaiting').checked = !rv.all;
+  $('#rvOnlyText').textContent = `Only the ones waiting for a choice (${d ? d.pending.toLocaleString() : 0})`;
   $('#rvChosen').textContent = n ? `${n.toLocaleString()} ${n === 1 ? 'original' : 'originals'} to replace` : 'Nothing chosen';
   b.disabled = !n || rv.busy;
   $('#rvClear').disabled = !n || rv.busy;
@@ -5963,7 +5965,7 @@ function rvOpen(batch = '', started = 0) {
   $('#rvTitle').textContent = rv.batch ? 'Review batch results: ' + qWhen(started) : 'Review batch results';
   rv.choices.clear();
   rv.touched = new Set();
-  rv.all = false;
+  rv.all = true;   // every photo, the ones waiting for a choice first (1.0.41)
   rvDisarm();
   $('#reviewDlg').showModal();
   rvLoad(0);
@@ -6033,13 +6035,13 @@ $('#rvKeepRest').addEventListener('click', () => {
     await rvLoad(0);
   });
 });
-$('#rvShowDone').addEventListener('click', () => { rv.all = !rv.all; rvDisarm(); rvLoad(0); });
+$('#rvOnlyWaiting').addEventListener('change', () => { rv.all = !$('#rvOnlyWaiting').checked; rvDisarm(); rvLoad(0); });
 $('#rvPrev').addEventListener('click', () => { rvDisarm(); rvLoad(rv.page - 1); });
 $('#rvNext').addEventListener('click', () => { rvDisarm(); rvLoad(rv.page + 1); });
 $('#rvClose').addEventListener('click', () => $('#reviewDlg').close());
 $('#reviewDlg').addEventListener('keydown', e => e.stopPropagation());
 $('#reviewDlg').addEventListener('close', () => { rvDisarm(); });
-$('#qReviewBtn').addEventListener('click', () => rvOpen());
+$('#qReviewBtn').addEventListener('click', () => rvOpen());   // the running batch
 
 // ---- Clean up: fix the selected photos in a batch ----
 const B_DEFAULT = { blurry: ['deblur'], exposure: ['color'], small: ['enlarge'] };
