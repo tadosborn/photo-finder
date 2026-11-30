@@ -51,6 +51,7 @@ $apiKeySet = $settings['api_key'] !== '';
   fieldset.b-engine label { display: flex; gap: 8px; align-items: baseline; margin: 6px 0; font-size: 13px; color: var(--text); }
   fieldset.b-engine label:has(input:disabled) { color: var(--mute); }
   .b-where { color: #8fb3ff; font-weight: 600; }
+  .b-rec { display: inline-block; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 9px; background: #1f6f3a; color: #fff; }
   .card { position: relative; }
   .card.selected { border-color: var(--accent); outline: 2px solid var(--accent); }
   .card-tools { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between; align-items: flex-start; opacity: 0; transition: opacity 0.12s; pointer-events: none; z-index: 2; }
@@ -1371,8 +1372,8 @@ $apiKeySet = $settings['api_key'] !== '';
   <label class="b-opt"><input type="checkbox" id="bEnlarge"> <span>Enlarge small photos <span class="b-where" id="bWhereEnlarge"></span> <span class="q-mute">(on this PC up to 2,400 px; photos up to 1,200 px get both 4× and 2×; seconds per photo)</span></span></label>
   <fieldset class="b-engine" id="bEngineSet">
     <legend>Remove blur and enlarge with</legend>
-    <label><input type="radio" name="bEngine" value="local"> <span><strong>This PC</strong> <span class="q-mute">(free, slower; nothing leaves your PC)</span></span></label>
-    <label><input type="radio" name="bEngine" value="quick"> <span><strong>Quick: this PC, then cloud AI</strong> <span class="q-mute">(colour corrected on this PC, then cloud AI removes the blur, which also brings a small photo up to about 2,500 pixels; skips the slow blur fix on this PC; one cloud request, about $0.05 a photo)</span></span></label>
+    <label><input type="radio" name="bEngine" value="quick"> <span><strong>Quick: this PC, then cloud AI</strong> <span class="b-rec">Recommended</span> <span class="q-mute">(colour corrected on this PC, then cloud AI removes the blur, which also brings a small photo up to about 2,500 pixels; skips the slow blur fix on this PC; one cloud request, about $0.05 a photo. In a test on family photos with people, it gave the best version most often.)</span></span></label>
+    <label><input type="radio" name="bEngine" value="local"> <span><strong>This PC</strong> <span class="q-mute">(free, slower; nothing leaves your PC. In that test, its blur fix and enlarging often made faces look waxy: let the AI pick choose, or check the faces)</span></span></label>
     <label><input type="radio" name="bEngine" value="cloud"> <span><strong>Cloud AI only</strong> <span class="q-mute">(Google Gemini: faster; about $0.05 for each blur fix or enlargement)</span></span></label>
     <label><input type="radio" name="bEngine" value="chain"> <span><strong>Both</strong> <span class="q-mute">(this PC first, then cloud AI on that result; both kept, to compare)</span></span></label>
     <div class="q-mute">Colour correction always runs on this PC; cloud AI never does it.</div>
@@ -5976,13 +5977,17 @@ function bOpen(src) {
   $('#bEnlarge').checked = def.includes('enlarge');
   $('#bCount').textContent = `${ids.length.toLocaleString()} ${ids.length === 1 ? 'photo' : 'photos'} selected. Fixes to make, in this order:`;
   $('#bAi').checked = false;
-  bSetEngine(['local', 'chain', 'cloud', 'quick'].includes(localStorage.getItem('pf.batchEngine')) ? localStorage.getItem('pf.batchEngine') : 'local');
+  const saved = localStorage.getItem('pf.batchEngine');
+  const chosen = ['local', 'chain', 'cloud', 'quick'].includes(saved);
+  bSetEngine(chosen ? saved : 'local');
   $('#bAi').disabled = true;
   api('batch_ai_available').then(r => {
     bs.opts = r;
     // Cloud AI needs the Google Gemini key (the one Fix blur's "Try cloud AI" uses).
     ['chain', 'cloud', 'quick'].forEach(v => { document.querySelector(`input[name="bEngine"][value="${v}"]`).disabled = !r.cloud; });
     if (!r.cloud && bEngine() !== 'local') bSetEngine('local');
+    // Nothing chosen yet: the recommended way when cloud AI is set up (1.0.36).
+    else if (r.cloud && !chosen) bSetEngine('quick');
     $('#bAi').disabled = !r.available;
     $('#bAi').checked = !!r.available;
     $('#bAuto').checked = localStorage.getItem('pf.batchAuto') !== '0';
