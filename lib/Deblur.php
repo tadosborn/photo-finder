@@ -1398,7 +1398,7 @@ final class Deblur {
                 $res = self::save($row, (string)$ai['kind'], 'replace', ['pick' => 'auto']);
                 $rec['items'][$id] = ['kind' => (string)$ai['kind'], 'name' => $res['name'], 'at' => time(), 'auto' => true];
                 $label = '';
-                foreach ($it['versions'] ?? [] as $v) if ($v['kind'] === $ai['kind']) $label = strtolower((string)$v['label']);
+                foreach ($it['versions'] ?? [] as $v) if ($v['kind'] === $ai['kind']) $label = lcfirst((string)$v['label']);   // "SeedVR2", "cloud AI" keep their capitals
                 $it['note'] = rtrim((string)($it['note'] ?? ''), '.') . '. AI pick used: replaced with the ' . ($label ?: 'chosen') . ' version (original kept).';
             } catch (Throwable $e) {
                 $it['note'] = rtrim((string)($it['note'] ?? ''), '.') . '. The AI pick could not be used: ' . $e->getMessage();
@@ -1474,11 +1474,20 @@ final class Deblur {
                 $v['smaller'] = $opx > 0 && (int)$v['width'] * (int)$v['height'] < $opx;
                 $vs[] = $v;
             }
+            // A replaced photo's original, kept in its folder's Originals folder (Restore), so the page
+            // can show it beside the version now in use (1.0.40).
+            $orig = null;
+            if ($row && isset($replaced[(string)$it['id']])) {
+                require_once __DIR__ . '/Restore.php';
+                $kp = Restore::keptOriginal((string)$row['path']);
+                $kr = $kp !== null ? Db::getById(pf_path_id($kp)) : null;
+                if ($kr) $orig = ['id' => (string)$kr['id'], 'v' => (int)$kr['mtime'], 'width' => (int)$kr['width'], 'height' => (int)$kr['height']];
+            }
             $items[] = ['id' => (string)$it['id'], 'name' => (string)$it['name'], 'path' => (string)$it['path'],
                         'exists' => $row && is_file((string)$row['path']), 'v' => $row ? (int)$row['mtime'] : 0,
                         'width' => $row ? (int)$row['width'] : 0, 'height' => $row ? (int)$row['height'] : 0,
                         'versions' => $vs, 'ai' => $it['ai'] ?? null, 'replaced' => $replaced[(string)$it['id']] ?? null,
-                        'kept' => isset($kept[(string)$it['id']])];
+                        'kept' => isset($kept[(string)$it['id']]), 'original' => $orig];
         }
         return ['batch' => ['id' => $b['id'], 'steps' => $b['steps'], 'state' => $b['state'], 'started' => (int)($b['started'] ?? 0)], 'items' => $items,
                 'total' => count($done), 'page' => $page, 'per' => $per, 'replaced' => count($replaced), 'kept' => count($kept),

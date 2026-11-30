@@ -586,7 +586,9 @@ $apiKeySet = $settings['api_key'] !== '';
   .rv-pick img { width: 176px; height: 132px; object-fit: contain; background: #000; border-radius: 4px; }
   .rv-pick span { font-size: 12px; line-height: 1.3; text-align: center; }
   .rv-pick[aria-pressed="true"] { border-color: var(--accent); background: #24324d; }
-  .rv-pick:disabled { cursor: default; }
+  /* Never faded (the global button:disabled is half opacity): a photo must be seen clearly. */
+  .rv-pick:disabled { cursor: default; opacity: 1; }
+  .rv-missing { display: flex; align-items: center; justify-content: center; width: 176px; height: 132px; border-radius: 4px; background: #000; color: var(--mute); font-size: 12px; }
   .rv-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; }
   .rv-foot .spacer { flex: 1; }
   .b-status { min-height: 18px; font-size: 13px; color: var(--err-text); }
@@ -5814,13 +5816,20 @@ function rvThumb(id, v, label, kind, chosen, disabled, onClick) {
   b.dataset.kind = kind;
   b.setAttribute('aria-pressed', chosen ? 'true' : 'false');
   b.disabled = disabled;
-  const img = document.createElement('img');
-  img.loading = 'lazy';
-  img.alt = '';
-  img.src = 'thumb.php?id=' + encodeURIComponent(id) + (v ? '&v=' + v : '');
   const cap = document.createElement('span');
   cap.textContent = label;
-  b.append(img, cap);
+  if (id) {
+    const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.alt = '';
+    img.src = 'thumb.php?id=' + encodeURIComponent(id) + (v ? '&v=' + v : '');
+    b.append(img, cap);
+  } else {
+    const ph = document.createElement('span');
+    ph.className = 'rv-missing';
+    ph.textContent = 'No longer on disk';
+    b.append(ph, cap);
+  }
   b.addEventListener('click', onClick);
   return b;
 }
@@ -5852,8 +5861,18 @@ function rvRender() {
     } else if (done) {
       const ok = document.createElement('span');
       ok.className = 'rv-done';
-      ok.textContent = '✓ Replaced with the ' + (it.versions.find(v => v.kind === done.kind) || { label: 'chosen' }).label.toLowerCase() + ' version' + (done.auto ? ' (the AI\'s pick, automatically)' : '');
+      ok.textContent = '✓ Replaced with the ' + ((l => l.charAt(0).toLowerCase() + l.slice(1))((it.versions.find(v => v.kind === done.kind) || { label: 'chosen' }).label)) + ' version' + (done.auto ? ' (the AI\'s pick, automatically)' : '');
       head.appendChild(ok);
+    }
+    if (done || it.kept) {
+      // Decided, but not final: Compare switches to another version or restores the original.
+      const cmp = document.createElement('button');
+      cmp.type = 'button';
+      cmp.textContent = done ? 'Change or restore…' : 'Compare large';
+      cmp.title = done ? 'Open Compare: use another version, or put the original back (Restore the original)' : 'Open Compare';
+      cmp.setAttribute('aria-label', cmp.textContent + ': ' + it.name);
+      cmp.addEventListener('click', () => dbOpen({ id: it.id, path: it.path }, 'review'));
+      head.appendChild(cmp);
     } else {
       const cmp = document.createElement('button');
       cmp.type = 'button';
@@ -5868,10 +5887,23 @@ function rvRender() {
     const chosen = rv.choices.get(it.id) || '';
     const ai = it.ai && !it.ai.error ? it.ai : null;
     const mark = kind => (ai && ai.kind === kind ? ' ★ AI pick' : '') + (ai && (ai.distorted || []).includes(kind) ? ' ⚠ faces distorted (AI)' : '');
-    thumbs.appendChild(rvThumb(it.id, it.v, done ? 'Now: ' + done.name : 'Original' + (it.width ? ` · ${it.width}×${it.height}` : '') + (chosen ? '' : ' · keep'),
-      '', !chosen && !done, !!done, () => pick('')));
-    it.versions.forEach(v => thumbs.appendChild(rvThumb(v.saved_id, v.v, v.label + (v.width ? ` · ${v.width}×${v.height}` : '') + (v.smaller ? ' · smaller than the original' : '') + (v.exists ? '' : ' (copy gone)') + mark(v.kind),
-      v.kind, chosen === v.kind, !!done || !v.exists, () => pick(v.kind))));
+    if (done) {
+      // The chosen version became the photo (its copy moved into the photo's place), and the
+      // original waits in the Originals folder: show both, and the other versions; each opens Compare.
+      const open = () => dbOpen({ id: it.id, path: it.path }, 'review');
+      const inUse = it.versions.find(v => v.kind === done.kind);
+      thumbs.appendChild(rvThumb(it.id, it.v, 'In use now: ' + (inUse ? inUse.label : 'chosen version') + (it.width ? ` · ${it.width}×${it.height}` : '') + mark(done.kind),
+        done.kind, true, false, open));
+      if (it.original) thumbs.appendChild(rvThumb(it.original.id, it.original.v, 'Original, kept in the Originals folder' + (it.original.width ? ` · ${it.original.width}×${it.original.height}` : ''),
+        '', false, false, open));
+      it.versions.filter(v => v.kind !== done.kind).forEach(v => thumbs.appendChild(rvThumb(v.exists ? v.saved_id : '', v.v,
+        v.label + (v.width ? ` · ${v.width}×${v.height}` : '') + mark(v.kind), v.kind, false, false, open)));
+    } else {
+      thumbs.appendChild(rvThumb(it.id, it.v, 'Original' + (it.width ? ` · ${it.width}×${it.height}` : '') + (chosen ? '' : ' · keep'),
+        '', !chosen, false, () => pick('')));
+      it.versions.forEach(v => thumbs.appendChild(rvThumb(v.exists ? v.saved_id : '', v.v, v.label + (v.width ? ` · ${v.width}×${v.height}` : '') + (v.smaller ? ' · smaller than the original' : '') + mark(v.kind),
+        v.kind, chosen === v.kind, !v.exists, () => pick(v.kind))));
+    }
     row.append(head, thumbs);
     if (it.ai) {
       const why = document.createElement('div');
