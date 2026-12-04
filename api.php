@@ -732,7 +732,7 @@ try {
             $params = Enhance::sanitize(is_array($in['params'] ?? null) ? $in['params'] : []);
             if (Enhance::isNeutral($params)) pf_json(['error' => 'Nothing to save: no changes are set.'], 400);
             if ($mode === 'replace' && !Enhance::canReplace((string)$row['path'])) {
-                pf_json(['error' => 'Replacing works for JPEG photos only. Save as a copy instead.'], 400);
+                pf_json(['error' => 'Replacing works for JPEG and PNG photos only. Save as a copy instead.'], 400);
             }
             pf_json(Enhance::save($row, $params, $mode));
         }

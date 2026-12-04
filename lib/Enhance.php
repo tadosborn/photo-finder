@@ -33,11 +33,26 @@ require_once __DIR__ . '/Fixes.php';   // the record of what fixed a photo
  * The photo is processed in its stored orientation and keeps its EXIF Orientation, so face
  * regions, dimensions and every other orientation-dependent tag stay valid. Only the preview
  * is rotated (GD ignores EXIF orientation).
+ *
+ * Crop and spots (1.0.42), before the colour: the page sends both in the photo's DISPLAYED frame,
+ * 0..1 of its width and height (crop {x, y, w, h}; a spot {x, y, r, sx, sy}: centre, radius as a
+ * fraction of the width, and the centre of the patch that covers it, chosen by the page so the
+ * saved photo uses the same patch as the preview). toStored() turns them into the stored frame.
+ *   - A spot is healed (healSpot, mirrored by enhHealSpot in index.php): the disc is replaced by
+ *     the patch, plus a plane fitted to the difference between the two on the ring just outside,
+ *     so the patch's grain stays and its colour meets the surroundings; the edge is feathered.
+ *   - The crop cuts the photo; face boxes and the file's face regions describe the old frame, so
+ *     the boxes are moved (cropFaces) and the regions left out until Embed metadata writes them.
+ *   - detectPrint() finds a print on a scanner bed (white on two or more sides, a straight edge)
+ *     for Auto and the "Find the photo" button; Auto's colour is then measured on the print only.
+ * Sharpening keeps the preview's screen scale: the blur is made at the ratio the preview has to
+ * the WHOLE photo, cropped or not (blurFor's $ratio).
  */
 final class Enhance {
     public const PREVIEW_MAX = 1600;
     public const MAX_PIXELS = 50_000_000;
     public const KEYS = ['brightness', 'contrast', 'warmth', 'tint', 'saturation', 'sharpen'];
+    public const MAX_SPOTS = 500;
     private const STATS_MAX = 400;
     private const FP = 64;                       // table fixed point: 6 fractional bits
     private const W = [0.299, 0.587, 0.114];     // Rec.601 luma, as GD's grayscale filter
@@ -46,7 +61,8 @@ final class Enhance {
     // ---- Settings ----
 
     public static function neutral(): array {
-        return ['levels' => null, 'brightness' => 0, 'contrast' => 0, 'warmth' => 0, 'tint' => 0, 'saturation' => 0, 'sharpen' => 0];
+        return ['levels' => null, 'brightness' => 0, 'contrast' => 0, 'warmth' => 0, 'tint' => 0, 'saturation' => 0, 'sharpen' => 0,
+                'crop' => null, 'spots' => []];
     }
 
     /** Clamp whatever the page sent to the ranges the sliders offer. */
@@ -63,13 +79,275 @@ final class Enhance {
             if ($hi - $lo < 0.3) $hi = min(1.0, $lo + 0.3);
             if ($lo > 0.0 || $hi < 1.0) $p['levels'] = ['lo' => round($lo, 4), 'hi' => round($hi, 4)];
         }
+        $c = $in['crop'] ?? null;
+        if (is_array($c) && isset($c['x'], $c['y'], $c['w'], $c['h'])) {
+            $x = max(0.0, min(0.98, (float)$c['x']));
+            $y = max(0.0, min(0.98, (float)$c['y']));
+            $w = max(0.02, min(1.0 - $x, (float)$c['w']));
+            $h = max(0.02, min(1.0 - $y, (float)$c['h']));
+            // A crop that keeps (nearly) everything is no crop.
+            if (!($x < 0.0005 && $y < 0.0005 && $w > 0.999 && $h > 0.999)) {
+                $p['crop'] = ['x' => round($x, 6), 'y' => round($y, 6), 'w' => round($w, 6), 'h' => round($h, 6)];
+            }
+        }
+        $spots = is_array($in['spots'] ?? null) ? array_slice(array_values($in['spots']), 0, self::MAX_SPOTS) : [];
+        foreach ($spots as $s) {
+            if (!is_array($s) || !isset($s['x'], $s['y'], $s['r'], $s['sx'], $s['sy'])) continue;
+            $f = static fn($v) => round(max(0.0, min(1.0, (float)$v)), 6);
+            $p['spots'][] = ['x' => $f($s['x']), 'y' => $f($s['y']), 'r' => round(max(0.0003, min(0.1, (float)$s['r'])), 6),
+                             'sx' => $f($s['sx']), 'sy' => $f($s['sy'])];
+        }
         return $p;
     }
 
-    public static function isNeutral(array $p): bool {
-        if ($p['levels'] !== null) return false;
-        foreach (self::KEYS as $k) if ($p[$k] !== 0) return false;
+    /** No colour change (the six sliders and levels): crop and spots aside. */
+    public static function colourNeutral(array $p): bool {
+        if (($p['levels'] ?? null) !== null) return false;
+        foreach (self::KEYS as $k) if (($p[$k] ?? 0) !== 0) return false;
         return true;
+    }
+
+    public static function isNeutral(array $p): bool {
+        return self::colourNeutral($p) && ($p['crop'] ?? null) === null && empty($p['spots']);
+    }
+
+    // ---- Crop and spots ----
+
+    /** A point given as 0..1 of the photo as it is shown, as 0..1 of its stored frame (EXIF
+     *  Orientation $o: what orient() turns the stored image into). */
+    public static function toStored(float $u, float $v, int $o): array {
+        return match ($o) {
+            2 => [1 - $u, $v],
+            3 => [1 - $u, 1 - $v],
+            4 => [$u, 1 - $v],
+            5 => [$v, $u],
+            6 => [$v, 1 - $u],
+            7 => [1 - $v, 1 - $u],
+            8 => [1 - $v, $u],
+            default => [$u, $v],
+        };
+    }
+
+    /** The crop (shown frame, 0..1) in the stored image's pixels: ['x','y','width','height']. */
+    public static function cropRect(int $w, int $h, array $c, int $o): array {
+        [$s0, $t0] = self::toStored((float)$c['x'], (float)$c['y'], $o);
+        [$s1, $t1] = self::toStored((float)$c['x'] + (float)$c['w'], (float)$c['y'] + (float)$c['h'], $o);
+        $x0 = (int)floor(min($s0, $s1) * $w + 0.5);
+        $x1 = (int)floor(max($s0, $s1) * $w + 0.5);
+        $y0 = (int)floor(min($t0, $t1) * $h + 0.5);
+        $y1 = (int)floor(max($t0, $t1) * $h + 0.5);
+        $x0 = max(0, min($w - 1, $x0));
+        $y0 = max(0, min($h - 1, $y0));
+        return ['x' => $x0, 'y' => $y0, 'width' => max(1, min($w, $x1) - $x0), 'height' => max(1, min($h, $y1) - $y0)];
+    }
+
+    /** Heal every spot, in order, on the stored image (orientation $o). */
+    public static function healAll(\GdImage $im, array $spots, int $o): void {
+        $w = imagesx($im);
+        $h = imagesy($im);
+        $shownW = $o >= 5 ? $h : $w;
+        foreach ($spots as $s) {
+            [$cs, $ct] = self::toStored((float)$s['x'], (float)$s['y'], $o);
+            [$ss, $st] = self::toStored((float)$s['sx'], (float)$s['sy'], $o);
+            self::healSpot($im, $cs * $w, $ct * $h, (float)$s['r'] * $shownW,
+                (int)floor(($ss - $cs) * $w + 0.5), (int)floor(($st - $ct) * $h + 0.5));
+        }
+    }
+
+    /** Replace the disc of radius $r around ($cx, $cy) (pixel units; pixel x covers x..x+1) by
+     *  the disc $dx, $dy away, corrected by a plane fitted to (here - there) on the ring just
+     *  outside, with a feathered edge. Mirrored by enhHealSpot() in index.php. */
+    public static function healSpot(\GdImage $im, float $cx, float $cy, float $r, int $dx, int $dy): void {
+        $W = imagesx($im);
+        $H = imagesy($im);
+        $R = max(1.0, $r);
+        $Ro = $R + max(2.0, $R * 0.35);
+        $F = max(1.0, $R * 0.25);
+        $x0 = max(0, (int)floor($cx - $Ro));
+        $x1 = min($W - 1, (int)ceil($cx + $Ro));
+        $y0 = max(0, (int)floor($cy - $Ro));
+        $y1 = min($H - 1, (int)ceil($cy + $Ro));
+        $n = 0;
+        $su = $sv = $suu = $svv = $suv = 0.0;
+        $sd = [0.0, 0.0, 0.0];
+        $sud = [0.0, 0.0, 0.0];
+        $svd = [0.0, 0.0, 0.0];
+        $inner = [];
+        for ($y = $y0; $y <= $y1; $y++) {
+            $v = ($y + 0.5 - $cy) / $R;
+            $qy = min($H - 1, max(0, $y + $dy));
+            for ($x = $x0; $x <= $x1; $x++) {
+                $u = ($x + 0.5 - $cx) / $R;
+                $d = sqrt($u * $u + $v * $v) * $R;
+                if ($d >= $Ro) continue;
+                $t = imagecolorat($im, $x, $y);
+                $s = imagecolorat($im, min($W - 1, max(0, $x + $dx)), $qy);
+                if ($d >= $R) {
+                    $n++;
+                    $su += $u; $sv += $v; $suu += $u * $u; $svv += $v * $v; $suv += $u * $v;
+                    for ($c = 0, $sh = 16; $c < 3; $c++, $sh -= 8) {
+                        $D = (($t >> $sh) & 255) - (($s >> $sh) & 255);
+                        $sd[$c] += $D; $sud[$c] += $u * $D; $svd[$c] += $v * $D;
+                    }
+                } else {
+                    $inner[] = [$x, $y, $u, $v, $d, $t, $s];
+                }
+            }
+        }
+        if (!$inner) return;
+        $A = [0.0, 0.0, 0.0];
+        $B = [0.0, 0.0, 0.0];
+        $C = [0.0, 0.0, 0.0];
+        $det = $n * ($suu * $svv - $suv * $suv) - $su * ($su * $svv - $suv * $sv) + $sv * ($su * $suv - $suu * $sv);
+        for ($c = 0; $c < 3; $c++) {
+            if ($n === 0) continue;
+            if (abs($det) < 1e-6) { $A[$c] = $sd[$c] / $n; continue; }
+            $A[$c] = ($sd[$c] * ($suu * $svv - $suv * $suv) - $su * ($sud[$c] * $svv - $suv * $svd[$c]) + $sv * ($sud[$c] * $suv - $suu * $svd[$c])) / $det;
+            $B[$c] = ($n * ($sud[$c] * $svv - $suv * $svd[$c]) - $sd[$c] * ($su * $svv - $suv * $sv) + $sv * ($su * $svd[$c] - $sud[$c] * $sv)) / $det;
+            $C[$c] = ($n * ($suu * $svd[$c] - $sud[$c] * $suv) - $su * ($su * $svd[$c] - $sud[$c] * $sv) + $sd[$c] * ($su * $suv - $suu * $sv)) / $det;
+        }
+        imagealphablending($im, false);
+        foreach ($inner as [$x, $y, $u, $v, $d, $t, $s]) {
+            $a = min(1.0, ($R - $d) / $F);
+            $out = 0;
+            for ($c = 0, $sh = 16; $c < 3; $c++, $sh -= 8) {
+                $tv = ($t >> $sh) & 255;
+                $heal = (($s >> $sh) & 255) + $A[$c] + $B[$c] * $u + $C[$c] * $v;
+                $o = (int)floor($tv + $a * ($heal - $tv) + 0.5);
+                $out |= ($o < 0 ? 0 : ($o > 255 ? 255 : $o)) << $sh;
+            }
+            imagesetpixel($im, $x, $y, $out);
+        }
+    }
+
+    /** A print on a flatbed scan: the photo inside a near-white bed on two or more sides, with a
+     *  straight edge. $im is the photo as shown (preview size). Returns the print as 0..1 of the
+     *  image {x, y, w, h}, or null when it does not look like one (an ordinary photo, a white
+     *  sky, a product on white). A thin dark or light line along an edge (the scanner's lid)
+     *  is trimmed off. */
+    public static function detectPrint(\GdImage $im): ?array {
+        $W = imagesx($im);
+        $H = imagesy($im);
+        if ($W < 60 || $H < 60) return null;
+        $step = 2;
+        $bed = [];
+        for ($y = 0, $j = 0; $y < $H; $y += $step, $j++) {
+            $row = [];
+            for ($x = 0; $x < $W; $x += $step) {
+                $c = imagecolorat($im, $x, $y);
+                $r = ($c >> 16) & 255; $g = ($c >> 8) & 255; $b = $c & 255;
+                $row[] = (($r * 77 + $g * 150 + $b * 29) >> 8) >= 215 && max($r, $g, $b) - min($r, $g, $b) <= 30 ? 1 : 0;
+            }
+            $bed[$j] = $row;
+        }
+        $ny = count($bed);
+        $nx = count($bed[0]);
+        $rowF = static function (int $j, int $c0, int $c1) use ($bed): float {
+            $s = 0; for ($i = $c0; $i <= $c1; $i++) $s += $bed[$j][$i];
+            return $s / ($c1 - $c0 + 1);
+        };
+        $colF = static function (int $i, int $r0, int $r1) use ($bed): float {
+            $s = 0; for ($j = $r0; $j <= $r1; $j++) $s += $bed[$j][$i];
+            return $s / ($r1 - $r0 + 1);
+        };
+        [$r0, $r1, $c0, $c1] = [0, $ny - 1, 0, $nx - 1];
+        for ($it = 0; $it < 3; $it++) {
+            $a = 0; while ($a < $ny - 1 && $rowF($a, $c0, $c1) >= 0.97) $a++;
+            $b = $ny - 1; while ($b > $a && $rowF($b, $c0, $c1) >= 0.97) $b--;
+            [$r0, $r1] = [$a, $b];
+            $a = 0; while ($a < $nx - 1 && $colF($a, $r0, $r1) >= 0.97) $a++;
+            $b = $nx - 1; while ($b > $a && $colF($b, $r0, $r1) >= 0.97) $b--;
+            [$c0, $c1] = [$a, $b];
+        }
+        $margins = ['l' => $c0 / $nx, 'r' => ($nx - 1 - $c1) / $nx, 't' => $r0 / $ny, 'b' => ($ny - 1 - $r1) / $ny];
+        $sides = array_filter($margins, static fn($m) => $m >= 0.015);
+        if (count($sides) < 2) return null;
+        $area = ($c1 - $c0 + 1) * ($r1 - $r0 + 1) / ($nx * $ny);
+        if ($area < 0.08 || $area > 0.95) return null;
+        // A straight edge: just inside each bed side, the line is the photo, not more bed.
+        $in = 2;
+        foreach ($sides as $k => $_m) {
+            $f = match ($k) {
+                'l' => $colF(min($c1, $c0 + $in), $r0, $r1),
+                'r' => $colF(max($c0, $c1 - $in), $r0, $r1),
+                't' => $rowF(min($r1, $r0 + $in), $c0, $c1),
+                'b' => $rowF(max($r0, $r1 - $in), $c0, $c1),
+            };
+            if ($f > 0.5) return null;
+        }
+        // To preview pixels, then trim a scanner line along any edge (a line far darker or lighter
+        // than the photo just inside it).
+        $X0 = $c0 * $step; $X1 = min($W - 1, $c1 * $step + $step - 1);
+        $Y0 = $r0 * $step; $Y1 = min($H - 1, $r1 * $step + $step - 1);
+        $lineMean = static function (bool $col, int $k, int $a, int $b) use ($im): float {
+            $s = 0; $n = 0;
+            for ($t = $a; $t <= $b; $t += 3) {
+                $c = $col ? imagecolorat($im, $k, $t) : imagecolorat($im, $t, $k);
+                $s += (($c >> 16) & 255) * 0.299 + (($c >> 8) & 255) * 0.587 + ($c & 255) * 0.114; $n++;
+            }
+            return $n ? $s / $n : 0.0;
+        };
+        $trim = static function (bool $col, int $edge, int $dir, int $a, int $b, int $max) use ($lineMean): int {
+            for ($k = 0; $k < $max; $k++) {
+                $ref = 0.0;
+                for ($q = 1; $q <= 6; $q++) $ref += $lineMean($col, $edge + $dir * ($k + $q), $a, $b);
+                if (abs($lineMean($col, $edge + $dir * $k, $a, $b) - $ref / 6) <= 35) return $k;
+            }
+            return $max;
+        };
+        $mx = max(2, (int)round(0.015 * $W));
+        $my = max(2, (int)round(0.015 * $H));
+        $X0 += $trim(true, $X0, 1, $Y0, $Y1, $mx);
+        $X1 -= $trim(true, $X1, -1, $Y0, $Y1, $mx);
+        $Y0 += $trim(false, $Y0, 1, $X0, $X1, $my);
+        $Y1 -= $trim(false, $Y1, -1, $X0, $X1, $my);
+        if ($X1 - $X0 < 20 || $Y1 - $Y0 < 20) return null;
+        return ['x' => round($X0 / $W, 6), 'y' => round($Y0 / $H, 6), 'w' => round(($X1 - $X0 + 1) / $W, 6), 'h' => round(($Y1 - $Y0 + 1) / $H, 6)];
+    }
+
+    /** After "Replace the original" with a crop: the photo's face boxes (0..1 of the photo as
+     *  shown) moved into the new frame; a face the crop cut out is forgotten. The scan that
+     *  follows (Db::rescanFaces) matches the faces it finds to these, names and all. */
+    private static function cropFaces(string $id, array $c): void {
+        $pdo = Db::get();
+        $q = $pdo->prepare('SELECT id, x, y, w, h FROM face WHERE image_id = :id');
+        $q->execute([':id' => $id]);
+        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        $upd = $pdo->prepare('UPDATE face SET x = :x, y = :y, w = :w, h = :h WHERE id = :id');
+        $gone = [];
+        foreach ($rows as $f) {
+            $x = ((float)$f['x'] - $c['x']) / $c['w'];
+            $y = ((float)$f['y'] - $c['y']) / $c['h'];
+            $w = (float)$f['w'] / $c['w'];
+            $h = (float)$f['h'] / $c['h'];
+            $mx = $x + $w / 2;
+            $my = $y + $h / 2;
+            if ($mx < 0 || $mx > 1 || $my < 0 || $my > 1) { $gone[] = (int)$f['id']; continue; }
+            $x2 = min(1.0, $x + $w); $y2 = min(1.0, $y + $h);
+            $x = max(0.0, $x); $y = max(0.0, $y);
+            $upd->execute([':x' => $x, ':y' => $y, ':w' => $x2 - $x, ':h' => $y2 - $y, ':id' => (int)$f['id']]);
+        }
+        if ($gone) {
+            $ph = implode(',', $gone);
+            $pdo->exec("DELETE FROM face_reject WHERE face_id IN ($ph)");
+            $pdo->exec("DELETE FROM face WHERE id IN ($ph)");
+        }
+        // Metadata regions not found as faces were kept in the old frame; the file's regions are
+        // left out of the cropped photo, so they go too (Embed metadata writes the named faces back).
+        $pdo->prepare('UPDATE images SET regions_extra = NULL WHERE id = :id')->execute([':id' => $id]);
+    }
+
+    /** The photo's faces as boxes 0..1 of the photo as shown (Find dust leaves them alone). */
+    private static function faceBoxes(string $id): array {
+        try {
+            $q = Db::get()->prepare('SELECT x, y, w, h FROM face WHERE image_id = :id AND ignored = 0');
+            $q->execute([':id' => $id]);
+            return array_map(static fn($f) => [round((float)$f['x'], 4), round((float)$f['y'], 4), round((float)$f['w'], 4), round((float)$f['h'], 4)],
+                $q->fetchAll(PDO::FETCH_ASSOC));
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     /** Slider values to the numbers the curves use (mirrored by enhKnobs()). */
@@ -218,17 +496,19 @@ final class Enhance {
     /** The blurred copy the unsharp mask subtracts, at screen scale: GD's 3x3 Gaussian on the
      *  preview-size image, enlarged back to full size. Returns [image, shiftX, shiftY]: GD's
      *  filtered enlargement lands (f-1)/2 pixels up and to the left, so apply() reads it back
-     *  shifted by that much. */
-    public static function blurFor(\GdImage $im): array {
+     *  shifted by that much. $ratio: the preview's scale (preview / full size) when $im is a crop
+     *  of the photo the preview showed whole; by default $im is the whole photo. */
+    public static function blurFor(\GdImage $im, ?float $ratio = null): array {
         $w = imagesx($im);
         $h = imagesy($im);
-        if (max($w, $h) <= self::PREVIEW_MAX * 1.1) {
+        $ratio ??= min(1.0, self::PREVIEW_MAX / max($w, $h));
+        if ($ratio >= 1 / 1.1) {
             $b = imagecreatetruecolor($w, $h);
             imagecopy($b, $im, 0, 0, 0, 0, $w, $h);
             imagefilter($b, IMG_FILTER_GAUSSIAN_BLUR);
             return [$b, 0, 0];
         }
-        $small = self::fit($im, self::PREVIEW_MAX);
+        $small = self::fit($im, max(1, (int)round(max($w, $h) * $ratio)));
         imagefilter($small, IMG_FILTER_GAUSSIAN_BLUR);
         imagesetinterpolation($small, IMG_BELL);
         $b = imagescale($small, $w, $h, IMG_BELL);
@@ -521,16 +801,35 @@ final class Enhance {
         $h = imagesy($im);
         $base = self::fit($im, self::PREVIEW_MAX);
         $im = null;
-        $sample = self::fit($base, self::STATS_MAX);
-        $auto = self::auto($sample);
-        $sample = null;
         $base = self::orient($base, $orient);
-        $jpg = self::encode($base, 90);
+        // A scanned print on a white bed: Auto crops to it and measures the colour on it alone
+        // (the bed would read as a white point and a cast).
+        $print = self::detectPrint($base);
+        $region = $base;
+        if ($print !== null) {
+            $bw = imagesx($base);
+            $bh = imagesy($base);
+            $region = imagecrop($base, ['x' => (int)round($print['x'] * $bw), 'y' => (int)round($print['y'] * $bh),
+                'width' => max(1, (int)round($print['w'] * $bw)), 'height' => max(1, (int)round($print['h'] * $bh))]) ?: $base;
+        }
+        $sample = self::fit($region, self::STATS_MAX);
+        $region = null;
+        $auto = self::auto($sample);
+        if ($print !== null) $auto['crop'] = $print;
+        $sample = null;
+        // The preview is lossless (PNG) for an sRGB photo: a JPEG's ringing and colour blur around a
+        // dark speck spread it over a 16-pixel block, which Remove spots would then seem to leave
+        // behind (the save, made from the photo itself, has none). A wide-gamut photo's preview
+        // is a JPEG carrying its colour profile.
         $icc = self::iccSegments($path);
         $kind = self::iccKind($icc);
-        if ($kind !== 'srgb') {
-            [$head, $rest] = self::jpegSplit($jpg);
-            $jpg = "\xFF\xD8" . $head . $icc . $rest;
+        if ($kind === 'srgb') {
+            ob_start();
+            imagepng($base, null, 1);
+            $src = 'data:image/png;base64,' . base64_encode((string)ob_get_clean());
+        } else {
+            [$head, $rest] = self::jpegSplit(self::encode($base, 90));
+            $src = 'data:image/jpeg;base64,' . base64_encode("\xFF\xD8" . $head . $icc . $rest);
         }
         $rotated = $orient >= 5;
         return [
@@ -543,19 +842,27 @@ final class Enhance {
                 'width' => imagesx($base),
                 'height' => imagesy($base),
                 'color' => $kind,
-                'src' => 'data:image/jpeg;base64,' . base64_encode($jpg),
+                'src' => $src,
             ],
             'auto' => $auto,
             'neutral' => self::neutral(),
+            'print' => $print,
+            'faces' => self::faceBoxes((string)$row['id']),
             'can_replace' => self::canReplace($path),
             'copy_name' => basename(self::copyPath($path)),
             'seconds' => round(microtime(true) - $t0, 2),
         ];
     }
 
-    /** Replacing writes JPEG data under the original's name, so only JPEG originals. */
+    /** Replacing writes the new pixels under the original's name in its own format: JPEG photos
+     *  as JPEG, PNG ones (scans) as PNG, so the photo keeps its name, its place in the index and
+     *  its kept original. */
     public static function canReplace(string $path): bool {
-        return in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['jpg', 'jpeg'], true);
+        return in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png'], true);
+    }
+
+    public static function isPng(string $path): bool {
+        return strtolower(pathinfo($path, PATHINFO_EXTENSION)) === 'png';
     }
 
     /** "Originals\<name> (enhanced).jpg" (the photo's Originals folder), or (enhanced 2),
@@ -573,9 +880,10 @@ final class Enhance {
         return ($t !== null && is_file($t)) ? $t : null;
     }
 
-    /** Write the enhanced photo, as a copy next to the original or in its place (the original
-     *  goes to the Recycle Bin first). Metadata is copied from the original with ExifTool, and
-     *  the index and thumbnail are updated. The caller has checked the path against the roots. */
+    /** Write the enhanced photo, as a copy in the photo's Originals folder or in its place (the
+     *  original is kept in the Originals folder). Spots are healed and the crop cut first, then
+     *  the colour. Metadata is copied from the original with ExifTool, and the index and
+     *  thumbnail are updated. The caller has checked the path against the roots. */
     public static function save(array $row, array $params, string $mode): array {
         $t0 = microtime(true);
         $times = [];
@@ -591,68 +899,117 @@ final class Enhance {
         if (self::isNeutral($p)) throw new RuntimeException('Nothing to save: no changes are set.');
         $size = pf_image_size($path) ?? [(int)($row['width'] ?? 0), (int)($row['height'] ?? 0)];
         if ($mode === 'replace' && !self::canReplace($path)) {
-            throw new RuntimeException('Replacing works for JPEG photos only. Save as a copy instead.');
+            throw new RuntimeException('Replacing works for JPEG and PNG photos only. Save as a copy instead.');
         }
         $tool = self::exiftool();
         if ($tool === null) {
             throw new RuntimeException('ExifTool is needed to keep the photo\'s date, place and description. Set its path in Settings.');
         }
+        // Replacing a PNG (a scan) writes a PNG, so the photo keeps its name; everything else is JPEG.
+        $png = $mode === 'replace' && self::isPng($path);
         $tmp = PF_DATA . '/enhance-tmp';
         if (!is_dir($tmp) && !@mkdir($tmp, 0777, true) && !is_dir($tmp)) throw new RuntimeException('Cannot create ' . $tmp);
         $tag = bin2hex(random_bytes(6));
         $carrier = "{$tmp}/{$tag}-meta.jpg";
         $argFile = "{$tmp}/{$tag}-args.txt";
         $exifThumb = "{$tmp}/{$tag}-exifthumb.jpg";
-        $out = "{$tmp}/{$tag}.jpg";
+        $out = "{$tmp}/{$tag}." . ($png ? 'png' : 'jpg');
 
         [$im, $orient, $hasThumb] = self::load($path);
         $lap('load');
+        // The preview showed the whole photo at this scale; the sharpening keeps to it.
+        $ratio = min(1.0, self::PREVIEW_MAX / max(imagesx($im), imagesy($im)));
+        if ($p['spots']) {
+            self::healAll($im, $p['spots'], $orient);
+            $lap('spots');
+        }
+        $colour = !self::colourNeutral($p);
+        // The sharpening's blur is made from the whole photo, as the preview's is, so a crop's
+        // edge is sharpened against what lies beyond it; apply() reads it shifted by the crop.
+        [$blur, $bx, $by] = $colour && $p['sharpen'] > 0 ? self::blurFor($im, $ratio) : [null, 0, 0];
+        if ($blur) $lap('blur');
+        if ($p['crop'] !== null) {
+            $rect = self::cropRect(imagesx($im), imagesy($im), $p['crop'], $orient);
+            $c = imagecrop($im, $rect);
+            if (!$c) throw new RuntimeException('Could not crop the photo.');
+            $im = $c;
+            $c = null;
+            $bx -= $rect['x'];
+            $by -= $rect['y'];
+            $lap('crop');
+        }
+        $newSize = $orient >= 5 ? [imagesy($im), imagesx($im)] : [imagesx($im), imagesy($im)];
 
         // ExifTool copies the original's metadata (-TagsFromFile -all:all, plus the "unsafe" EXIF
         // tags, the colour profile and the IPTC character set, without which non-ASCII IPTC text
-        // is cut short) onto a tiny stand-in JPEG while the pixels are processed; its metadata
-        // segments then go in front of the enhanced image data, so the ~2 s ExifTool takes costs
-        // nothing. The EXIF thumbnail is replaced by an enhanced one. The HDR gain-map and
-        // motion-photo descriptions are left out: that extra data is not in the new file.
-        // Nothing is written if the copy fails: a photo without its date and place is worse.
-        if ($hasThumb) {
-            $th = self::fit($im, 160);
-            [$tb] = self::blurFor($th);
-            self::apply($th, $p, $tb);
-            imagejpeg($th, $exifThumb, 85);
-        }
-        imagejpeg(imagecreatetruecolor(8, 8), $carrier, 50);
+        // is cut short). For a JPEG it writes onto a tiny stand-in JPEG while the pixels are
+        // processed; its metadata segments then go in front of the new image data, so the ~2 s
+        // ExifTool takes costs nothing. A PNG is written first and ExifTool then fills it in.
+        // The EXIF thumbnail is replaced by one of the new pixels. The HDR gain-map and
+        // motion-photo descriptions are left out: that extra data is not in the new file. A
+        // cropped photo's face regions describe the old frame: left out too (People finds the
+        // faces again; Embed metadata writes the named ones back). Nothing is written if the
+        // copy fails: a photo without its date and place is worse.
         $args = ['-n', '-TagsFromFile', pf_norm_path($path), '-all:all', '-unsafe', '-ICC_Profile', '-IPTC:CodedCharacterSet',
                  '--XMP-hdrgm:all', '--XMP-GContainer:all', '--XMP-GCamera:all', '--ThumbnailImage', '--PreviewImage'];
-        if ($hasThumb) $args[] = '-ThumbnailImage<=' . $exifThumb;
-        array_push($args, '-m', '-overwrite_original', $carrier);
-        file_put_contents($argFile, implode("\n", $args) . "\n");
-        $proc = proc_open([$tool, '-charset', 'filename=UTF8', '-@', $argFile],
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, null, ['bypass_shell' => true]);
-        if (!is_resource($proc)) throw new RuntimeException('Could not start ExifTool');
-        fclose($pipes[0]);
-
-        try {
-            [$blur, $bx, $by] = $p['sharpen'] > 0 ? self::blurFor($im) : [null, 0, 0];
-            $lap('blur');
+        if ($p['crop'] !== null) {
+            array_push($args, '--XMP-mwg-rs:all', '--XMP-MP:all', '--XMP-iptcExt:ImageRegion',
+                '-ExifIFD:ExifImageWidth=' . imagesx($im), '-ExifIFD:ExifImageHeight=' . imagesy($im));
+        }
+        if ($hasThumb && !$png) {
+            $th = self::fit($im, 160);
+            if ($colour) {
+                [$tb] = self::blurFor($th);
+                self::apply($th, $p, $tb);
+            }
+            imagejpeg($th, $exifThumb, 85);
+            $args[] = '-ThumbnailImage<=' . $exifThumb;
+        }
+        $runColour = function () use (&$im, &$blur, $p, $colour, $bx, $by, $lap): void {
+            if (!$colour) return;
             self::apply($im, $p, $blur, $bx, $by);
             $blur = null;
             $lap('pixels');
-            $jpg = self::encode($im, self::QUALITY);
-            $lap('encode');
-            $stdout = (string)stream_get_contents($pipes[1]);
-            $stderr = (string)stream_get_contents($pipes[2]);
-            fclose($pipes[1]);
-            fclose($pipes[2]);
-            proc_close($proc);
-            $proc = null;
-            $lap('metadata_wait');
-            if (!preg_match('/\b1 image files? (updated|unchanged)/i', $stdout)) {
-                throw new RuntimeException('Could not copy the photo\'s metadata: ' . trim($stderr !== '' ? $stderr : $stdout));
+        };
+        try {
+            if ($png) {
+                $runColour();
+                imagesavealpha($im, false);
+                if (!imagepng($im, $out, 6)) throw new RuntimeException('Could not write ' . $out);
+                $lap('encode');
+                array_push($args, '-m', '-overwrite_original', pf_norm_path($out));
+                file_put_contents($argFile, implode("\n", $args) . "\n");
+                [, $stdout, $stderr] = pf_run_cmd([$tool, '-charset', 'filename=UTF8', '-@', $argFile]);
+                $lap('metadata');
+                if (!preg_match('/\b1 image files? (updated|unchanged)/i', (string)$stdout)) {
+                    @unlink($out);
+                    throw new RuntimeException('Could not copy the photo\'s metadata: ' . trim((string)($stderr !== '' ? $stderr : $stdout)));
+                }
+            } else {
+                imagejpeg(imagecreatetruecolor(8, 8), $carrier, 50);
+                array_push($args, '-m', '-overwrite_original', $carrier);
+                file_put_contents($argFile, implode("\n", $args) . "\n");
+                $proc = proc_open([$tool, '-charset', 'filename=UTF8', '-@', $argFile],
+                    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, null, ['bypass_shell' => true]);
+                if (!is_resource($proc)) throw new RuntimeException('Could not start ExifTool');
+                fclose($pipes[0]);
+                $runColour();
+                $jpg = self::encode($im, self::QUALITY);
+                $lap('encode');
+                $stdout = (string)stream_get_contents($pipes[1]);
+                $stderr = (string)stream_get_contents($pipes[2]);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                proc_close($proc);
+                $proc = null;
+                $lap('metadata_wait');
+                if (!preg_match('/\b1 image files? (updated|unchanged)/i', $stdout)) {
+                    throw new RuntimeException('Could not copy the photo\'s metadata: ' . trim($stderr !== '' ? $stderr : $stdout));
+                }
+                [$meta] = self::jpegSplit((string)file_get_contents($carrier));
+                [, $data] = self::jpegSplit($jpg);
+                if (file_put_contents($out, "\xFF\xD8" . $meta . $data) === false) throw new RuntimeException('Could not write ' . $out);
             }
-            [$meta] = self::jpegSplit((string)file_get_contents($carrier));
-            [, $data] = self::jpegSplit($jpg);
-            if (file_put_contents($out, "\xFF\xD8" . $meta . $data) === false) throw new RuntimeException('Could not write ' . $out);
         } finally {
             if (isset($proc) && is_resource($proc)) {
                 @fclose($pipes[1]);
@@ -665,6 +1022,7 @@ final class Enhance {
         }
 
         $kept = null;
+        $pdo = Db::get();
         if ($mode === 'replace') {
             // The original is kept in the photo's Originals folder under its own name (Clean up's
             // "Versions & originals" deletes them in bulk when the user chooses).
@@ -685,8 +1043,15 @@ final class Enhance {
             clearstatcache(true, $path);
             Db::upsertPending($id, $path, (int)filesize($path), (int)filemtime($path));
             Db::touchUpdated($id);
+            if ($p['crop'] !== null) {
+                self::cropFaces($id, $p['crop']);
+                // Its face regions were left out of the file: Embed metadata writes them again.
+                $pdo->prepare('UPDATE images SET exported_at = NULL WHERE id = :id')->execute([':id' => $id]);
+            }
             Db::rescanFaces($id);
             Db::setReplacedWith($id, 'enhanced');
+            $pdo->prepare('UPDATE images SET width = :w, height = :h, analyzed_at = NULL WHERE id = :id')
+                ->execute([':w' => $newSize[0], ':h' => $newSize[1], ':id' => $id]);
             $dest = $path;
         } else {
             $dest = self::copyPath($path);
@@ -695,8 +1060,12 @@ final class Enhance {
                 throw new RuntimeException('Could not write ' . $dest);
             }
             $id = self::indexCopy($row, $dest);
+            if ($p['crop'] !== null) {
+                $pdo->prepare('UPDATE images SET width = :w, height = :h WHERE id = :id')
+                    ->execute([':w' => $newSize[0], ':h' => $newSize[1], ':id' => $id]);
+            }
         }
-        Fixes::add($id, Fixes::forEnhance($p, $size, $size));
+        Fixes::add($id, Fixes::forEnhance($p, $size, $newSize));
         $lap('write_index');
         self::writeGridThumb($id, $im, $orient);
         $im = null;

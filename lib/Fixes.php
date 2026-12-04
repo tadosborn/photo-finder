@@ -86,7 +86,18 @@ final class Fixes {
 
     /** An Enhance with settings $p (Enhance::sanitize). */
     public static function forEnhance(array $p, array $from, array $to): array {
-        return self::entry('Enhanced', '', 'Enhance', ['colour'], $from, $to, $p, self::settingsText($p));
+        $crop = ($p['crop'] ?? null) !== null;
+        $spots = count($p['spots'] ?? []);
+        $colour = class_exists('Enhance') ? !Enhance::colourNeutral($p) : true;
+        $what = $colour ? 'Enhanced' : ($crop && $spots ? 'Cropped, spots removed' : ($crop ? 'Cropped' : 'Spots removed'));
+        // The record keeps how many spots, not each one.
+        $set = $p;
+        if (array_key_exists('spots', $set)) $set['spots'] = $spots;
+        $f = self::entry($what, '', 'Enhance', $colour ? ['colour'] : [], $from, $to, $set, self::settingsText($p));
+        // Fewer pixels because the user cropped is not a fix that lost detail ("now smaller than
+        // the original" finds those): Enhance changes the size only by cropping.
+        if ($crop) $f['steps'] = array_values(array_diff($f['steps'], ['smaller']));
+        return $f;
     }
 
     private static function entry(string $what, string $where, string $via, array $steps, array $from, array $to, ?array $set, string $detail = ''): array {
@@ -123,6 +134,9 @@ final class Fixes {
     /** Enhance settings in words, as its sliders name them: "brightness +12, warmth −5, levels". */
     public static function settingsText(array $p): string {
         $out = [];
+        if (($p['crop'] ?? null) !== null) $out[] = 'cropped';
+        $n = is_array($p['spots'] ?? null) ? count($p['spots']) : (int)($p['spots'] ?? 0);
+        if ($n > 0) $out[] = $n . ($n === 1 ? ' spot' : ' spots') . ' removed';
         foreach (['brightness', 'contrast', 'warmth', 'tint', 'saturation'] as $k) {
             $v = (int)($p[$k] ?? 0);
             if ($v !== 0) $out[] = $k . ' ' . ($v > 0 ? '+' . $v : '−' . abs($v));

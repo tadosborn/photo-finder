@@ -712,7 +712,7 @@ final class Deblur {
     public static function save(array $row, string $kind, string $mode = 'copy', array $how = []): array {
         if (!in_array($kind, self::KINDS, true)) throw new InvalidArgumentException('Unknown kind.');
         if ($mode === 'replace' && !Enhance::canReplace((string)$row['path'])) {
-            throw new RuntimeException('Replacing works for JPEG photos only. Save as a copy instead.');
+            throw new RuntimeException('Replacing works for JPEG and PNG photos only. Save as a copy instead.');
         }
         $id = (string)$row['id'];
         $job = self::jobStatus($id, $kind);
@@ -727,6 +727,16 @@ final class Deblur {
 
         $tmp = self::jobFile($id, $kind, 'save.jpg');
         if (!copy($res, $tmp)) throw new RuntimeException('Could not prepare the copy.');
+        if ($mode === 'replace' && Enhance::isPng($path)) {
+            // A PNG photo (a scan) stays a PNG under its own name: the result's pixels, losslessly.
+            ini_set('memory_limit', '1536M');
+            $png = self::jobFile($id, $kind, 'save.png');
+            $px = @imagecreatefromjpeg($tmp);
+            @unlink($tmp);
+            if (!$px || !imagepng($px, $png, 6)) { @unlink($png); throw new RuntimeException('Could not prepare the PNG.'); }
+            $px = null;
+            $tmp = $png;
+        }
         [$w, $h] = getimagesize($tmp) ?: [0, 0];
         $argFile = self::jobFile($id, $kind, 'args.txt');
         // As Enhance does: everything from the original, minus its (blurry) thumbnail and preview

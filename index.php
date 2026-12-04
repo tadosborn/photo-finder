@@ -291,9 +291,12 @@ $apiKeySet = $settings['api_key'] !== '';
   dialog.enhance::backdrop { background: rgba(0,0,0,0.9); }
   .enh-wrap { display: flex; width: 100%; height: 100%; min-height: 0; }
   .enh-stage { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; padding: 16px; }
-  .enh-frame { position: relative; --split: 50%; touch-action: none; cursor: ew-resize; user-select: none; }
-  .enh-frame img, .enh-frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  .enh-frame canvas { clip-path: inset(0 0 0 var(--split)); }
+  .enh-frame { position: relative; --split: 50%; touch-action: none; cursor: ew-resize; user-select: none; overflow: hidden; }
+  /* The frame shows the crop's window of the photo: .enh-view is the whole photo, sized and moved
+     so the window fills the frame (enhApplyView). --clip is the split in the canvas's own width. */
+  .enh-view { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .enh-frame img, .enh-frame canvas, .enh-frame svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .enh-frame canvas { clip-path: inset(0 0 0 var(--clip, var(--split))); }
   .enh-frame.show-before canvas, .enh-frame.show-before .enh-divider, .enh-frame.show-before .enh-tag-after { visibility: hidden; }
   .enh-divider { position: absolute; top: 0; bottom: 0; left: var(--split); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.85); pointer-events: none; }
   .enh-tag { position: absolute; top: 8px; padding: 3px 8px; border-radius: 4px; background: rgba(0,0,0,0.78); color: #fff; font-size: 12px; pointer-events: none; }
@@ -328,6 +331,39 @@ $apiKeySet = $settings['api_key'] !== '';
   .enh-save-row button { flex: 1; padding: 10px 14px; font-size: 14px; }
   .enh-status { font-size: 13px; margin: 10px 0 0; color: var(--text); min-height: 1.4em; }
   .enh-status.err { color: var(--err-text); }
+  /* Crop and spots (1.0.42). While cropping or removing spots the photo shows the result whole
+     (no split); the box and handles are white with a black edge, readable on any photo. */
+  .enh-frame.mode-crop, .enh-frame.mode-spots { cursor: crosshair; }
+  .enh-frame.mode-crop canvas, .enh-frame.mode-spots canvas { clip-path: none; }
+  .enh-frame.mode-crop .enh-divider, .enh-frame.mode-spots .enh-divider,
+  .enh-frame.mode-crop .enh-tag, .enh-frame.mode-spots .enh-tag { display: none; }
+  .enh-frame.mode-spots.show-before canvas { visibility: hidden; }
+  .enh-cropbox { position: absolute; border: 1px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.85), 0 0 0 9999px rgba(0,0,0,0.55); cursor: move; }
+  .enh-cropbox[hidden] { display: none; }
+  .enh-cropbox::before, .enh-cropbox::after { content: ''; position: absolute; pointer-events: none; border: 0 solid rgba(255,255,255,0.45); }
+  .enh-cropbox::before { left: 33.33%; right: 33.33%; top: 0; bottom: 0; border-width: 0 1px; }
+  .enh-cropbox::after { top: 33.33%; bottom: 33.33%; left: 0; right: 0; border-width: 1px 0; }
+  .enh-handle { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; background: #fff; border: 1px solid #000; border-radius: 3px; z-index: 1; }
+  .enh-handle[data-h="nw"] { left: 0; top: 0; cursor: nwse-resize; }
+  .enh-handle[data-h="n"] { left: 50%; top: 0; cursor: ns-resize; }
+  .enh-handle[data-h="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
+  .enh-handle[data-h="e"] { left: 100%; top: 50%; cursor: ew-resize; }
+  .enh-handle[data-h="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+  .enh-handle[data-h="s"] { left: 50%; top: 100%; cursor: ns-resize; }
+  .enh-handle[data-h="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+  .enh-handle[data-h="w"] { left: 0; top: 50%; cursor: ew-resize; }
+  .enh-spots { pointer-events: none; overflow: visible; }
+  .enh-spots[hidden] { display: none; }
+  .enh-spots circle { fill: none; vector-effect: non-scaling-stroke; }
+  .enh-spots circle.halo { stroke: rgba(0,0,0,0.85); stroke-width: 3.5px; }
+  .enh-spots circle.ring { stroke: #fff; stroke-width: 1.5px; }
+  .enh-spots circle.cursor { stroke: #ffd36b; stroke-width: 1.5px; stroke-dasharray: 4 3; }
+  .enh-tool-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .enh-tool-head h3 { margin: 0 0 6px; font-size: 14px; color: var(--text); }
+  .enh-tool-head output { font-size: 12px; color: #b3bbc8; font-variant-numeric: tabular-nums; }
+  .enh-panel button[aria-pressed="true"] { background: var(--primary-bg); border-color: #9dbcff; color: #fff; }
+  .enh-panel select { background: #21262f; color: var(--text); border: 1px solid #7c8597; border-radius: 6px; padding: 4px 6px; font-size: 13px; }
+  .enh-panel select:focus-visible { outline: 2px solid #9dbcff; outline-offset: 2px; }
   @media (max-width: 820px) {
     .enh-wrap { flex-direction: column; }
     .enh-stage { flex: 1 1 55%; }
@@ -1476,11 +1512,19 @@ $apiKeySet = $settings['api_key'] !== '';
   <div class="enh-wrap">
     <div class="enh-stage" id="enhStage">
       <div class="enh-frame" id="enhFrame">
-        <img id="enhBefore" alt="The original photo">
-        <canvas id="enhAfter" role="img" aria-label="Preview of the enhanced photo"></canvas>
+        <div class="enh-view" id="enhView">
+          <img id="enhBefore" alt="The original photo">
+          <canvas id="enhAfter" role="img" aria-label="Preview of the enhanced photo"></canvas>
+          <svg class="enh-spots" id="enhSpots" aria-hidden="true" preserveAspectRatio="none" hidden></svg>
+        </div>
         <div class="enh-divider" aria-hidden="true"></div>
         <span class="enh-tag enh-tag-before" aria-hidden="true">Original</span>
         <span class="enh-tag enh-tag-after" aria-hidden="true">Enhanced</span>
+        <div class="enh-cropbox" id="enhCropBox" hidden aria-hidden="true">
+          <span class="enh-handle" data-h="nw"></span><span class="enh-handle" data-h="n"></span><span class="enh-handle" data-h="ne"></span>
+          <span class="enh-handle" data-h="e"></span><span class="enh-handle" data-h="se"></span><span class="enh-handle" data-h="s"></span>
+          <span class="enh-handle" data-h="sw"></span><span class="enh-handle" data-h="w"></span>
+        </div>
       </div>
       <div class="enh-busy" id="enhBusy" role="status" aria-live="polite"></div>
     </div>
@@ -1500,8 +1544,46 @@ $apiKeySet = $settings['api_key'] !== '';
         <div class="enh-buttons">
           <button type="button" id="enhToggle" aria-pressed="false">Show original</button>
           <button type="button" id="enhAuto" title="Settings worked out from this photo">Auto</button>
-          <button type="button" id="enhReset" title="No changes">Reset</button>
+          <button type="button" id="enhReset" title="No changes: no crop, no spots removed, colour as it was">Reset</button>
         </div>
+      </div>
+      <div class="enh-section" id="enhCropSec">
+        <div class="enh-tool-head"><h3>Crop</h3><output id="enhCropInfo" aria-live="polite">Not cropped</output></div>
+        <div class="enh-buttons">
+          <button type="button" id="enhCropBtn" aria-pressed="false" title="Show the whole photo with the crop box: drag its corners and edges, or drag inside it to move it">Crop</button>
+          <button type="button" id="enhCropFind" title="For a scanned print: crop to the photo and leave out the scanner's white bed">Find the photo</button>
+          <button type="button" id="enhCropReset" title="Keep the whole photo">No crop</button>
+        </div>
+        <div class="enh-row">
+          <label for="enhAspect">Shape</label>
+          <select id="enhAspect">
+            <option value="">Free</option>
+            <option value="orig">As the photo</option>
+            <option value="1">Square</option>
+            <option value="1.5">3:2 landscape</option>
+            <option value="0.666667">2:3 portrait</option>
+            <option value="1.333333">4:3 landscape</option>
+            <option value="0.75">3:4 portrait</option>
+            <option value="1.25">5:4 landscape</option>
+            <option value="0.8">4:5 portrait</option>
+            <option value="1.777778">16:9 wide</option>
+          </select>
+        </div>
+      </div>
+      <div class="enh-section" id="enhSpotSec">
+        <div class="enh-tool-head"><h3>Spots and dust</h3><output id="enhSpotInfo" aria-live="polite">None removed</output></div>
+        <div class="enh-buttons">
+          <button type="button" id="enhSpotBtn" aria-pressed="false" title="Click a spot, speck or scratch on the photo to cover it; click a circle to put that spot back">Remove spots</button>
+          <button type="button" id="enhDustBtn" title="Find small specks of dust in smooth areas such as the sky">Find dust</button>
+          <button type="button" id="enhSpotUndo" title="Undo the last change to the spots (Ctrl+Z)">Undo</button>
+          <button type="button" id="enhSpotClear" title="Put every spot back as it was">Clear</button>
+        </div>
+        <div class="enh-row">
+          <label for="enhSpotSize">Spot size</label>
+          <output for="enhSpotSize" id="enhSpotSizeOut"></output>
+          <input type="range" id="enhSpotSize" min="2" max="80" step="1" value="12" aria-describedby="enhSpotNote">
+        </div>
+        <p class="enh-note" id="enhSpotNote">With Remove spots on, click each spot; the mouse wheel over the photo changes the size. Find dust leaves faces alone; check its circles and click any that are not dust.</p>
       </div>
       <div class="enh-section" id="enhSliders">
         <div class="enh-row"><label for="enh_brightness">Brightness</label><output for="enh_brightness" id="enh_brightness_out">0</output>
@@ -2449,7 +2531,11 @@ document.addEventListener('keydown', e => {
 // ==== Enhance: the preview is drawn here, the full-size photo is saved by lib/Enhance.php ====
 const ENH_KEYS = ['brightness', 'contrast', 'warmth', 'tint', 'saturation', 'sharpen'];
 const ENH_W = [0.299, 0.587, 0.114];
-const enh = { id: null, data: null, params: null, src: null, blur: null, out: null, ctx: null, w: 0, h: 0, raf: 0, armed: 0, saving: false };
+// src: the preview's own pixels; healed: src with the spots removed (src itself when there are
+// none); blur: healed's blur for the sharpening, made when needed. view: the window of the photo
+// the frame shows (the crop, or all of it while cropping). mode: '', 'crop' or 'spots'.
+const enh = { id: null, data: null, params: null, src: null, healed: null, blur: null, out: null, ctx: null, w: 0, h: 0, raf: 0, armed: 0, saving: false,
+              view: { x: 0, y: 0, w: 1, h: 1 }, mode: '', hist: [], drag: null, cursor: null };
 
 /* enhKnobs, enhGains, enhCurves and enhTables mirror Enhance::knobs, ::gains, ::curves and
    ::tables in lib/Enhance.php, operation for operation, so the preview computes exactly what the
@@ -2520,9 +2606,10 @@ function enhRender() {
   enh.raf = 0;
   if (!enh.src || !enh.params) return;
   const [T, U] = enhTables(enh.params);
-  const src = enh.src, out = enh.out.data, n = src.length;
+  const src = enh.healed || enh.src, out = enh.out.data, n = src.length;
   const r0 = T[0][0], r1 = T[0][1], r2 = T[0][2], g0 = T[1][0], g1 = T[1][1], g2 = T[1][2], b0 = T[2][0], b1 = T[2][1], b2 = T[2][2];
   if (enh.params.sharpen > 0) {
+    if (!enh.blur) enh.blur = enhGauss(src, enh.w, enh.h);
     const bl = enh.blur, u0 = U[0], u1 = U[1], u2 = U[2];
     for (let i = 0; i < n; i += 4) {
       const r = src[i], g = src[i + 1], b = src[i + 2];
@@ -2550,16 +2637,16 @@ function enhP3() {
     return !!(c && c.getContextAttributes && c.getContextAttributes().colorSpace === 'display-p3');
   } catch (e) { return false; }
 }
-function enhIsNeutral(p) { return !p || (!p.levels && ENH_KEYS.every(k => p[k] === 0)); }
+function enhIsNeutral(p) { return !p || (!p.levels && ENH_KEYS.every(k => p[k] === 0) && !p.crop && !(p.spots && p.spots.length)); }
 function enhFmt(key, v) { return key === 'sharpen' || v <= 0 ? String(v) : '+' + v; }
 function enhBusy(text) { const b = $('#enhBusy'); b.textContent = text; b.classList.toggle('show', !!text); }
 function enhStatus(text, isErr) { const s = $('#enhStatus'); s.textContent = text; s.classList.toggle('err', !!isErr); }
 function enhSetControls(on) {
-  $$('#enhanceDlg .enh-panel input, #enhanceDlg .enh-panel button').forEach(el => {
+  $$('#enhanceDlg .enh-panel input, #enhanceDlg .enh-panel button, #enhanceDlg .enh-panel select').forEach(el => {
     if (el.id === 'enhClose') return;
     el.disabled = !on;
   });
-  if (on) enhSaveState();
+  if (on) { enhSaveState(); enhInfo(); }
 }
 // Two buttons, as in Fix blur / Enlarge: "Save as a copy", and "Replace the original", whose
 // first click turns it red ("Confirm: replace the original") for 8 seconds.
@@ -2568,7 +2655,7 @@ function enhSaveState() {
   const none = enhIsNeutral(enh.params);
   btn.disabled = none || enh.saving || !d;
   rb.disabled = none || enh.saving || !d || !d.can_replace;
-  rb.title = d && !d.can_replace ? 'Replacing works for JPEG photos only. Save as a copy instead.' : '';
+  rb.title = d && !d.can_replace ? 'Replacing works for JPEG and PNG photos only. Save as a copy instead.' : '';
   rb.classList.toggle('confirm-armed', !!enh.armed);
   rb.textContent = enh.armed ? 'Confirm: replace the original' : 'Replace the original';
   hint.classList.toggle('warn', !!enh.armed);
@@ -2583,18 +2670,26 @@ function enhArm(on) {
   enhSaveState();
 }
 function enhSetParams(p) {
+  const spotsBefore = enh.params ? JSON.stringify(enh.params.spots || []) : '';
   enh.params = JSON.parse(JSON.stringify(p));
+  if (!('crop' in enh.params)) enh.params.crop = null;
+  if (!Array.isArray(enh.params.spots)) enh.params.spots = [];
   ENH_KEYS.forEach(k => {
     const el = $('#enh_' + k);
     el.value = enh.params[k];
     $('#enh_' + k + '_out').textContent = enhFmt(k, enh.params[k]);
   });
+  if (JSON.stringify(enh.params.spots) !== spotsBefore) enhRebuildHealed();
   enhArm(false);
+  enhApplyView();
   enhSchedule();
 }
 function enhSplit(v) {
   v = Math.max(0, Math.min(100, Math.round(v)));
-  $('#enhFrame').style.setProperty('--split', v + '%');
+  const f = $('#enhFrame'), vw = enh.view;
+  f.style.setProperty('--split', v + '%');
+  // The canvas is the whole photo: the split, as a share of ITS width.
+  f.style.setProperty('--clip', ((vw.x + v / 100 * vw.w) * 100) + '%');
   $('#enhSplit').value = v;
   $('#enhSplitOut').textContent = v + '%';
 }
@@ -2603,18 +2698,354 @@ function enhLayout() {
   const stage = $('#enhStage'), cs = getComputedStyle(stage);
   const aw = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   const ah = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-  const w = enh.data.preview.width, h = enh.data.preview.height;
-  const scale = Math.max(0.05, Math.min(aw / w, ah / h, 2));
+  const w = enh.data.preview.width * enh.view.w, h = enh.data.preview.height * enh.view.h;
+  const scale = Math.max(0.05, Math.min(aw / w, ah / h, 3));
   const f = $('#enhFrame');
   f.style.width = Math.floor(w * scale) + 'px';
   f.style.height = Math.floor(h * scale) + 'px';
+}
+
+// ---- Crop and spots (1.0.42). Both are kept as 0..1 of the photo as shown; lib/Enhance.php
+// applies them to the full-size photo (Enhance::healAll, ::cropRect) before the colour. ----
+
+/** The window of the photo the frame shows: everything while cropping, else the crop. */
+function enhApplyView() {
+  const c = enh.params && enh.params.crop;
+  enh.view = enh.mode === 'crop' || !c ? { x: 0, y: 0, w: 1, h: 1 } : { x: c.x, y: c.y, w: c.w, h: c.h };
+  const v = enh.view, el = $('#enhView');
+  el.style.width = (100 / v.w) + '%';
+  el.style.height = (100 / v.h) + '%';
+  el.style.left = (-v.x / v.w * 100) + '%';
+  el.style.top = (-v.y / v.h * 100) + '%';
+  enhLayout();
+  enhSplit(+$('#enhSplit').value);
+  enhDrawCrop();
+  enhDrawSpots();
+  enhInfo();
+}
+function enhInfo() {
+  const d = enh.data, p = enh.params;
+  if (!d || !p) return;
+  $('#enhCropInfo').textContent = p.crop ? Math.round(p.crop.w * d.width) + ' × ' + Math.round(p.crop.h * d.height) + ' px' : 'Not cropped';
+  const n = p.spots.length;
+  $('#enhSpotInfo').textContent = n ? n + (n === 1 ? ' spot removed' : ' spots removed') : 'None removed';
+  $('#enhSpotSizeOut').textContent = Math.max(1, Math.round(enhSpotR() * d.width)) + ' px';
+  $('#enhSpotUndo').disabled = !enh.hist.length || enh.saving;
+  $('#enhSpotClear').disabled = !n || enh.saving;
+  $('#enhCropReset').disabled = !p.crop || enh.saving;
+  $('#enhCropFind').disabled = enh.saving;
+}
+/** Leave or enter a mode ('crop', 'spots'); the same one again leaves it. */
+function enhSetMode(m) {
+  const next = enh.mode === m ? '' : m;
+  if (enh.mode === 'crop' && next !== 'crop' && enh.params && enh.params.crop) {
+    const c = enh.params.crop;   // a crop that keeps everything is no crop
+    if (c.x < 0.0005 && c.y < 0.0005 && c.w > 0.999 && c.h > 0.999) enh.params.crop = null;
+  }
+  enh.mode = next;
+  const f = $('#enhFrame');
+  f.classList.toggle('mode-crop', enh.mode === 'crop');
+  f.classList.toggle('mode-spots', enh.mode === 'spots');
+  $('#enhCropBtn').setAttribute('aria-pressed', String(enh.mode === 'crop'));
+  $('#enhCropBtn').textContent = enh.mode === 'crop' ? 'Done cropping' : 'Crop';
+  $('#enhSpotBtn').setAttribute('aria-pressed', String(enh.mode === 'spots'));
+  $('#enhSpotBtn').textContent = enh.mode === 'spots' ? 'Done removing spots' : 'Remove spots';
+  enh.cursor = null;
+  enhApplyView();
+  enhSaveState();
+}
+function enhDrawCrop() {
+  const box = $('#enhCropBox');
+  box.hidden = enh.mode !== 'crop';
+  if (box.hidden) return;
+  const c = enh.params.crop || { x: 0, y: 0, w: 1, h: 1 };
+  Object.assign(box.style, { left: c.x * 100 + '%', top: c.y * 100 + '%', width: c.w * 100 + '%', height: c.h * 100 + '%' });
+}
+/** The crop's shape as width/height in 0..1 units of the photo, or 0 for any shape. */
+function enhAspect() {
+  const v = $('#enhAspect').value, d = enh.data;
+  if (!v || !d) return 0;
+  const px = v === 'orig' ? d.width / d.height : +v;   // width/height in pixels
+  return px * d.height / d.width;
+}
+/** The crop being dragged: a handle (nw..w), the whole box (move), or a new box from where the
+ *  drag started (new). The opposite corner or edge stays put; with a shape, it is kept. */
+function enhCropDragTo(dr, pt) {
+  const o = dr.orig, cl = (v, a, b) => Math.max(a, Math.min(b, v)), MIN = 0.02;
+  if (dr.h === 'move') {
+    return { x: cl(o.x + pt.u - dr.start.u, 0, 1 - o.w), y: cl(o.y + pt.v - dr.start.v, 0, 1 - o.h), w: o.w, h: o.h };
+  }
+  const u = cl(pt.u, 0, 1), v = cl(pt.v, 0, 1);
+  let sx, sy, ax, ay;
+  if (dr.h === 'new') {
+    ax = cl(dr.start.u, 0, 1); ay = cl(dr.start.v, 0, 1);
+    sx = u >= ax ? 1 : -1; sy = v >= ay ? 1 : -1;
+  } else {
+    sx = dr.h.includes('e') ? 1 : dr.h.includes('w') ? -1 : 0;
+    sy = dr.h.includes('s') ? 1 : dr.h.includes('n') ? -1 : 0;
+    ax = sx > 0 ? o.x : sx < 0 ? o.x + o.w : o.x + o.w / 2;
+    ay = sy > 0 ? o.y : sy < 0 ? o.y + o.h : o.y + o.h / 2;
+  }
+  let w = sx ? Math.max(MIN, Math.abs(u - ax)) : o.w;
+  let h = sy ? Math.max(MIN, Math.abs(v - ay)) : o.h;
+  const a = enhAspect();
+  if (a) {
+    if (sx && sy) { w = Math.max(w, h * a); h = w / a; }
+    else if (sx) h = w / a;
+    else w = h * a;
+  }
+  const availW = sx > 0 ? 1 - ax : sx < 0 ? ax : 2 * Math.min(ax, 1 - ax);
+  const availH = sy > 0 ? 1 - ay : sy < 0 ? ay : 2 * Math.min(ay, 1 - ay);
+  if (a) { const s = Math.min(1, availW / w, availH / h); w *= s; h *= s; }
+  else { w = Math.min(w, availW); h = Math.min(h, availH); }
+  return { x: sx > 0 ? ax : sx < 0 ? ax - w : ax - w / 2, y: sy > 0 ? ay : sy < 0 ? ay - h : ay - h / 2, w, h };
+}
+/** The crop made the chosen shape: the largest box of that shape inside it, same centre. */
+function enhCropToAspect() {
+  const a = enhAspect();
+  if (!a || !enh.params) return;
+  const c = enh.params.crop || { x: 0, y: 0, w: 1, h: 1 };
+  let w = c.w, h = c.h;
+  if (w / h > a) w = h * a; else h = w / a;
+  enh.params.crop = { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h };
+}
+
+/* Spots. enhHealSpot mirrors Enhance::healSpot in lib/Enhance.php, operation for operation: the
+   disc of radius r at (cx, cy) becomes the disc (dx, dy) away, plus a plane fitted to the
+   difference on the ring just outside, feathered at the edge. Pixel x covers x..x+1. */
+function enhRingFit(buf, W, H, cx, cy, r, dx, dy, wantResidual) {
+  const R = Math.max(1, r), Ro = R + Math.max(2, R * 0.35);
+  const x0 = Math.max(0, Math.floor(cx - Ro)), x1 = Math.min(W - 1, Math.ceil(cx + Ro));
+  const y0 = Math.max(0, Math.floor(cy - Ro)), y1 = Math.min(H - 1, Math.ceil(cy + Ro));
+  let n = 0, su = 0, sv = 0, suu = 0, svv = 0, suv = 0;
+  const sd = [0, 0, 0], sud = [0, 0, 0], svd = [0, 0, 0], inner = [], ring = [];
+  for (let y = y0; y <= y1; y++) {
+    const v = (y + 0.5 - cy) / R, qy = Math.min(H - 1, Math.max(0, y + dy));
+    for (let x = x0; x <= x1; x++) {
+      const u = (x + 0.5 - cx) / R, d = Math.sqrt(u * u + v * v) * R;
+      if (d >= Ro) continue;
+      const t = (y * W + x) * 4, s = (qy * W + Math.min(W - 1, Math.max(0, x + dx))) * 4;
+      if (d >= R) {
+        n++; su += u; sv += v; suu += u * u; svv += v * v; suv += u * v;
+        for (let c = 0; c < 3; c++) { const D = buf[t + c] - buf[s + c]; sd[c] += D; sud[c] += u * D; svd[c] += v * D; }
+        if (wantResidual) ring.push(u, v, t, s);
+      } else {
+        inner.push(t, s, u, v, d);
+      }
+    }
+  }
+  const A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0];
+  const det = n * (suu * svv - suv * suv) - su * (su * svv - suv * sv) + sv * (su * suv - suu * sv);
+  for (let c = 0; c < 3; c++) {
+    if (n === 0) continue;
+    if (Math.abs(det) < 1e-6) { A[c] = sd[c] / n; continue; }
+    A[c] = (sd[c] * (suu * svv - suv * suv) - su * (sud[c] * svv - suv * svd[c]) + sv * (sud[c] * suv - suu * svd[c])) / det;
+    B[c] = (n * (sud[c] * svv - suv * svd[c]) - sd[c] * (su * svv - suv * sv) + sv * (su * svd[c] - sud[c] * sv)) / det;
+    C[c] = (n * (suu * svd[c] - sud[c] * suv) - su * (su * svd[c] - sud[c] * sv) + sd[c] * (su * suv - suu * sv)) / det;
+  }
+  return { R, n, A, B, C, inner, ring };
+}
+function enhHealSpot(buf, W, H, cx, cy, r, dx, dy) {
+  const f = enhRingFit(buf, W, H, cx, cy, r, dx, dy, false), R = f.R, F = Math.max(1, R * 0.25), q = f.inner;
+  const vals = new Float64Array(q.length / 5 * 3);
+  // Every value first, then the writes (as the PHP side reads each pixel before writing any).
+  for (let i = 0, k = 0; i < q.length; i += 5, k += 3) {
+    const t = q[i], s = q[i + 1], u = q[i + 2], v = q[i + 3], a = Math.min(1, (R - q[i + 4]) / F);
+    for (let c = 0; c < 3; c++) {
+      const tv = buf[t + c], heal = buf[s + c] + f.A[c] + f.B[c] * u + f.C[c] * v;
+      vals[k + c] = Math.floor(tv + a * (heal - tv) + 0.5);
+    }
+  }
+  for (let i = 0, k = 0; i < q.length; i += 5, k += 3) {
+    const t = q[i];
+    for (let c = 0; c < 3; c++) buf[t + c] = vals[k + c];   // Uint8ClampedArray clamps to 0..255
+  }
+}
+/** Where to take a spot's cover from: of 48 places around it (inside the photo, clear of other
+ *  spots), the one whose surroundings match best once the plane is fitted, and whose own inside
+ *  is no busier than the spot's surroundings (so no other speck is copied in). */
+function enhPickSource(buf, W, H, cx, cy, r, avoid) {
+  const R = Math.max(1, r), Ro = R + Math.max(2, R * 0.35);
+  let best = null;
+  const lum = i => 0.299 * buf[i] + 0.587 * buf[i + 1] + 0.114 * buf[i + 2];
+  for (const dist of [2.2 * R + 3, 3 * R + 4, 4.5 * R + 6]) {
+    for (let k = 0; k < 16; k++) {
+      const dx = Math.round(Math.cos(k * Math.PI / 8) * dist), dy = Math.round(Math.sin(k * Math.PI / 8) * dist);
+      const sx = cx + dx, sy = cy + dy;
+      if (sx - Ro < 0 || sy - Ro < 0 || sx + Ro > W || sy + Ro > H) continue;
+      if (avoid.some(a => Math.hypot(a.x - sx, a.y - sy) < a.r + R + 1)) continue;
+      const f = enhRingFit(buf, W, H, cx, cy, R, dx, dy, true);
+      if (!f.n) continue;
+      let res = 0, tm = 0, tq = 0;
+      for (let i = 0; i < f.ring.length; i += 4) {
+        const u = f.ring[i], v = f.ring[i + 1], t = f.ring[i + 2], s = f.ring[i + 3];
+        for (let c = 0; c < 3; c++) { const e = buf[t + c] - buf[s + c] - (f.A[c] + f.B[c] * u + f.C[c] * v); res += e * e; }
+        const l = lum(t); tm += l; tq += l * l;
+      }
+      res /= 3 * f.n;
+      const ringVar = Math.max(0, tq / f.n - (tm / f.n) ** 2);
+      let im = 0, iq = 0, ni = 0;
+      for (let i = 0; i < f.inner.length; i += 5) { const l = lum(f.inner[i + 1]); im += l; iq += l * l; ni++; }
+      const innerVar = ni ? Math.max(0, iq / ni - (im / ni) ** 2) : 0;
+      const score = res + Math.max(0, innerVar - 2 * ringVar - 4) + 0.01 * dist;
+      if (!best || score < best.score) best = { dx, dy, score };
+    }
+  }
+  if (best) return best;
+  // Nowhere clear (a big spot in a corner): towards the middle of the photo.
+  const ang = Math.atan2(H / 2 - cy, W / 2 - cx), dist = 2.2 * R + 3;
+  return { dx: Math.round(Math.cos(ang) * dist), dy: Math.round(Math.sin(ang) * dist) };
+}
+function enhSpotR() { return +$('#enhSpotSize').value / 2000; }
+function enhRebuildHealed() {
+  if (!enh.src) return;
+  const spots = enh.params ? enh.params.spots : [];
+  if (!spots.length) enh.healed = enh.src;
+  else {
+    const b = new Uint8ClampedArray(enh.src), W = enh.w, H = enh.h;
+    for (const s of spots) enhHealSpot(b, W, H, s.x * W, s.y * H, s.r * W, Math.floor((s.sx - s.x) * W + 0.5), Math.floor((s.sy - s.y) * H + 0.5));
+    enh.healed = b;
+  }
+  enh.blur = null;
+}
+/** A spot at (px, py) (preview pixels), radius r (preview pixels), its cover picked. */
+function enhNewSpot(px, py, r, avoid) {
+  const W = enh.w, H = enh.h;
+  const s = enhPickSource(enh.healed || enh.src, W, H, px, py, r, avoid);
+  return { x: px / W, y: py / H, r: r / W, sx: (px + s.dx) / W, sy: (py + s.dy) / H };
+}
+function enhSpotsChanged(prev) {
+  enh.hist.push(prev);
+  if (enh.hist.length > 50) enh.hist.shift();
+  enhRebuildHealed();
+  enhArm(false);
+  enhDrawSpots();
+  enhInfo();
+  enhSchedule();
+}
+function enhDrawSpots() {
+  const svg = $('#enhSpots'), off = enh.mode !== 'spots' || !enh.data;
+  svg.toggleAttribute('hidden', off);   // an <svg> has no .hidden property (HTML elements only)
+  if (off) return;
+  const W = enh.w, H = enh.h;
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  let s = '';
+  const circ = (x, y, r, cls) => '<circle class="' + cls + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + Math.max(1, r).toFixed(1) + '"/>';
+  for (const p of enh.params.spots) s += circ(p.x * W, p.y * H, p.r * W, 'halo') + circ(p.x * W, p.y * H, p.r * W, 'ring');
+  if (enh.cursor) s += circ(enh.cursor.u * W, enh.cursor.v * H, enhSpotR() * W, 'halo') + circ(enh.cursor.u * W, enh.cursor.v * H, enhSpotR() * W, 'cursor');
+  svg.innerHTML = s;
+}
+/** Remove spots: a click on a circle puts that spot back, anywhere else covers a new one. */
+function enhSpotClick(pt) {
+  const W = enh.w, H = enh.h, spots = enh.params.spots, prev = JSON.parse(JSON.stringify(spots));
+  const fr = $('#enhFrame').getBoundingClientRect();
+  const minHit = 5 / (fr.width / enh.view.w);   // 5 screen pixels, as a share of the photo's width
+  for (let i = spots.length - 1; i >= 0; i--) {
+    const s = spots[i];
+    if (Math.hypot((s.x - pt.u) * W, (s.y - pt.v) * H) <= Math.max(s.r, minHit) * W) {
+      spots.splice(i, 1);
+      enhSpotsChanged(prev);
+      enhStatus('Spot put back.');
+      return;
+    }
+  }
+  const r = enhSpotR() * W;
+  spots.push(enhNewSpot(pt.u * W, pt.v * H, r, spots.map(s => ({ x: s.x * W, y: s.y * H, r: s.r * W }))));
+  enhSpotsChanged(prev);
+  enhStatus('Spot covered. Click it again to put it back.');
+}
+/* Find dust: small specks that stand out from a smooth neighbourhood (sky, walls, plain
+   backgrounds) in the part of the photo the crop keeps, away from faces. Found on the preview;
+   each becomes a spot like a clicked one, so the circles can be checked and clicked away. */
+function enhBox(a, W, H, r) {
+  const tmp = new Float32Array(W * H), out = new Float32Array(W * H), k = 2 * r + 1;
+  for (let y = 0; y < H; y++) {
+    const o = y * W;
+    let s = 0;
+    for (let x = -r; x <= r; x++) s += a[o + Math.min(W - 1, Math.max(0, x))];
+    for (let x = 0; x < W; x++) {
+      tmp[o + x] = s / k;
+      s += a[o + Math.min(W - 1, x + r + 1)] - a[o + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let s = 0;
+    for (let y = -r; y <= r; y++) s += tmp[Math.min(H - 1, Math.max(0, y)) * W + x];
+    for (let y = 0; y < H; y++) {
+      out[y * W + x] = s / k;
+      s += tmp[Math.min(H - 1, y + r + 1) * W + x] - tmp[Math.max(0, y - r) * W + x];
+    }
+  }
+  return out;
+}
+function enhFindDust() {
+  const W = enh.w, H = enh.h, N = W * H, buf = enh.healed || enh.src, p = enh.params;
+  const Y = new Float32Array(N);
+  for (let i = 0, j = 0; i < N; i++, j += 4) Y[i] = 0.299 * buf[j] + 0.587 * buf[j + 1] + 0.114 * buf[j + 2];
+  const bg = enhBox(enhBox(Y, W, H, 4), W, H, 4);
+  const dev = new Float32Array(N), capped = new Float32Array(N);
+  for (let i = 0; i < N; i++) { dev[i] = Math.abs(Y[i] - bg[i]); capped[i] = Math.min(dev[i], 12); }
+  const tex = enhBox(capped, W, H, 8);
+  const c = p.crop || { x: 0, y: 0, w: 1, h: 1 };
+  const X0 = Math.ceil(c.x * W) + 3, X1 = Math.floor((c.x + c.w) * W) - 4, Y0 = Math.ceil(c.y * H) + 3, Y1 = Math.floor((c.y + c.h) * H) - 4;
+  const faces = (enh.data.faces || []).map(f => [(f[0] - f[2] * 0.15) * W, (f[1] - f[3] * 0.15) * H, (f[0] + f[2] * 1.15) * W, (f[1] + f[3] * 1.15) * H]);
+  const cand = new Uint8Array(N);
+  for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+    const i = y * W + x;
+    if (dev[i] > Math.max(15, 4 * tex[i])) cand[i] = 1;
+  }
+  const maxD = Math.max(6, Math.round(0.008 * Math.max(W, H)));
+  const avoid = p.spots.map(s => ({ x: s.x * W, y: s.y * H, r: s.r * W }));
+  const found = [];
+  const stack = [];
+  for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+    const i0 = y * W + x;
+    if (cand[i0] !== 1) continue;
+    cand[i0] = 2;
+    stack.length = 0; stack.push(i0);
+    let n = 0, mnx = x, mxx = x, mny = y, mxy = y, big = false;
+    while (stack.length) {
+      const i = stack.pop(), py = (i / W) | 0, px = i - py * W;
+      n++;
+      if (px < mnx) mnx = px; if (px > mxx) mxx = px; if (py < mny) mny = py; if (py > mxy) mxy = py;
+      if (mxx - mnx > maxD || mxy - mny > maxD) big = true;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const qx = px + dx, qy = py + dy;
+        if (qx < X0 || qx > X1 || qy < Y0 || qy > Y1) continue;
+        const q = qy * W + qx;
+        if (cand[q] === 1) { cand[q] = 2; stack.push(q); }
+      }
+    }
+    if (big) continue;
+    const cx = (mnx + mxx + 1) / 2, cy = (mny + mxy + 1) / 2, r = Math.max(1.5, Math.max(mxx - mnx + 1, mxy - mny + 1) / 2 + 1.5);
+    if (faces.some(f => cx >= f[0] && cx <= f[2] && cy >= f[1] && cy <= f[3])) continue;
+    if (avoid.some(a => Math.hypot(a.x - cx, a.y - cy) < a.r + r)) continue;
+    // The neighbourhood must be smooth (not an eye's catch-light, a button, a pebble).
+    let s1 = 0, s2 = 0, m = 0;
+    const r1 = r + 2, r2 = r + 5;
+    for (let yy = Math.max(0, Math.floor(cy - r2)); yy <= Math.min(H - 1, Math.ceil(cy + r2)); yy++) {
+      for (let xx = Math.max(0, Math.floor(cx - r2)); xx <= Math.min(W - 1, Math.ceil(cx + r2)); xx++) {
+        const d = Math.hypot(xx + 0.5 - cx, yy + 0.5 - cy);
+        if (d < r1 || d > r2) continue;
+        const l = Y[yy * W + xx]; s1 += l; s2 += l * l; m++;
+      }
+    }
+    if (!m || Math.sqrt(Math.max(0, s2 / m - (s1 / m) ** 2)) > 7) continue;
+    found.push({ x: cx, y: cy, r });
+    avoid.push({ x: cx, y: cy, r });
+  }
+  return found.map(f => enhNewSpot(f.x, f.y, f.r, avoid.filter(a => a.x !== f.x || a.y !== f.y)));
 }
 
 async function enhOpen() {
   if (lbIndex < 0 || !lastResults[lbIndex]) return;
   const r = lastResults[lbIndex];
   const dlg = $('#enhanceDlg');
-  Object.assign(enh, { id: r.id, data: null, params: null, src: null, blur: null, out: null, armed: 0 });
+  Object.assign(enh, { id: r.id, data: null, params: null, src: null, healed: null, blur: null, out: null, armed: 0,
+                       view: { x: 0, y: 0, w: 1, h: 1 }, hist: [], drag: null, cursor: null });
+  if (enh.mode) enhSetMode(enh.mode);   // leave crop / spots
+  $('#enhAspect').value = '';
+  $('#enhView').style.cssText = '';
   $('#enhName').textContent = String(r.path || '').split('/').pop();
   $('#enhRestoreBtn').hidden = !r._kept;
   $('#enhBefore').removeAttribute('src');
@@ -2655,14 +3086,15 @@ async function enhOpen() {
   const ctx = cv.getContext('2d', { colorSpace: space, willReadFrequently: true });
   ctx.drawImage(img, 0, 0, w, h);
   enh.src = ctx.getImageData(0, 0, w, h, { colorSpace: space }).data;
-  enh.blur = enhGauss(enh.src, w, h);
+  enh.healed = enh.src;
+  enh.blur = null;   // made when the sharpening needs it
   enh.out = ctx.createImageData(w, h, { colorSpace: space });
   Object.assign(enh, { data: d, ctx, w, h });
-  enhLayout();
   enhSetParams(d.auto);
   enhBusy('');
   enhSetControls(true);
-  enhStatus(enhIsNeutral(d.auto) ? 'Auto found nothing to change; use the sliders.' : 'Auto settings applied. Adjust them or save.');
+  enhStatus(d.print ? 'Found the photo on the scanner bed and cropped to it; Auto colour is worked out from the photo alone. Adjust or save.'
+    : enhIsNeutral(d.auto) ? 'Auto found nothing to change; use the sliders.' : 'Auto settings applied. Adjust them or save.');
   $('#enhAuto').focus();
 }
 
@@ -2671,6 +3103,8 @@ function enhClose() { const dlg = $('#enhanceDlg'); if (dlg.open) dlg.close(); }
 async function enhSave(mode) {
   if (!enh.params || enh.saving || !enh.data || enhIsNeutral(enh.params)) return;
   if (mode === 'replace' && !enh.armed) { enhArm(true); return; }
+  if (enh.mode) enhSetMode(enh.mode);   // finish cropping / removing spots
+  if (enhIsNeutral(enh.params)) return;
   enh.saving = true;
   enhArm(false);
   enhSetControls(false);
@@ -2730,8 +3164,77 @@ $('#enhRestoreBtn').addEventListener('click', () => {
     } catch (e) { enhStatus(e.message, true); }
     b.disabled = false;
   });
-});$('#enhAuto').addEventListener('click', () => { if (enh.data) { enhSetParams(enh.data.auto); enhStatus('Auto settings applied.'); } });
-$('#enhReset').addEventListener('click', () => { if (enh.data) { enhSetParams(enh.data.neutral); enhStatus('Reset: no changes.'); } });
+});
+// Auto: the colour (and, on a scan, the crop to the photo); the spots stay as they are.
+$('#enhAuto').addEventListener('click', () => {
+  if (!enh.data) return;
+  enhSetParams(Object.assign({}, enh.data.auto, { spots: enh.params ? enh.params.spots : [] }));
+  enhStatus('Auto settings applied.');
+});
+$('#enhReset').addEventListener('click', () => {
+  if (!enh.data) return;
+  if (enh.params && enh.params.spots.length) enh.hist.push(JSON.parse(JSON.stringify(enh.params.spots)));
+  enhSetParams(enh.data.neutral);
+  enhStatus('Reset: no changes.');
+});
+$('#enhCropBtn').addEventListener('click', () => { if (enh.data) enhSetMode('crop'); });
+$('#enhCropFind').addEventListener('click', () => {
+  if (!enh.data) return;
+  if (!enh.data.print) { enhStatus('No scanner bed found around this photo. Use Crop to choose the part to keep.'); return; }
+  enh.params.crop = Object.assign({}, enh.data.print);
+  $('#enhAspect').value = '';
+  enhArm(false);
+  enhApplyView();
+  enhStatus('Cropped to the photo on the scanner bed.');
+});
+$('#enhCropReset').addEventListener('click', () => {
+  if (!enh.params) return;
+  enh.params.crop = null;
+  enhArm(false);
+  enhApplyView();
+  enhStatus('No crop: the whole photo is kept.');
+});
+$('#enhAspect').addEventListener('change', () => {
+  if (!enh.params) return;
+  enhCropToAspect();
+  if (enh.mode !== 'crop' && enhAspect()) enhSetMode('crop'); else enhApplyView();
+  enhArm(false);
+});
+$('#enhSpotBtn').addEventListener('click', () => { if (enh.data) enhSetMode('spots'); });
+$('#enhDustBtn').addEventListener('click', () => {
+  if (!enh.data) return;
+  enhBusy('Looking for dust…');
+  // Let the message show before the work.
+  setTimeout(() => {
+    const prev = JSON.parse(JSON.stringify(enh.params.spots));
+    const found = enhFindDust();
+    enhBusy('');
+    if (!found.length) { enhStatus('No dust found in the smooth parts of the photo. Click any spot by hand with Remove spots.'); return; }
+    enh.params.spots.push(...found);
+    enhSpotsChanged(prev);
+    if (enh.mode !== 'spots') enhSetMode('spots');
+    enhStatus('Covered ' + found.length + (found.length === 1 ? ' speck' : ' specks') + ' of dust. Check the circles: click one to put it back, Undo to put them all back.');
+  }, 30);
+});
+function enhSpotUndo() {
+  if (!enh.params || !enh.hist.length) return;
+  enh.params.spots = enh.hist.pop();
+  enhRebuildHealed();
+  enhArm(false);
+  enhDrawSpots();
+  enhInfo();
+  enhSchedule();
+  enhStatus('Undone.');
+}
+$('#enhSpotUndo').addEventListener('click', enhSpotUndo);
+$('#enhSpotClear').addEventListener('click', () => {
+  if (!enh.params || !enh.params.spots.length) return;
+  const prev = JSON.parse(JSON.stringify(enh.params.spots));
+  enh.params.spots = [];
+  enhSpotsChanged(prev);
+  enhStatus('Every spot put back. Undo brings them back.');
+});
+$('#enhSpotSize').addEventListener('input', () => { enhInfo(); enhDrawSpots(); });
 $('#enhToggle').addEventListener('click', () => {
   const on = $('#enhToggle').getAttribute('aria-pressed') !== 'true';
   $('#enhToggle').setAttribute('aria-pressed', String(on));
@@ -2748,17 +3251,68 @@ $$('#enhSliders input[type=range]').forEach(el => el.addEventListener('input', (
 
 $('#enhSplit').addEventListener('input', e => enhSplit(+e.target.value));
 (() => {
+  // The photo: drag the split; while cropping, the crop box; while removing spots, click spots.
   const f = $('#enhFrame');
-  const at = e => { const r = f.getBoundingClientRect(); enhSplit((e.clientX - r.left) / r.width * 100); };
-  f.addEventListener('pointerdown', e => { f.setPointerCapture(e.pointerId); at(e); });
-  f.addEventListener('pointermove', e => { if (f.hasPointerCapture(e.pointerId)) at(e); });
+  const pointAt = e => {
+    const r = f.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+    return { u: enh.view.x + fx * enh.view.w, v: enh.view.y + fy * enh.view.h };
+  };
+  f.addEventListener('pointerdown', e => {
+    if (!enh.data || enh.saving) return;
+    f.setPointerCapture(e.pointerId);
+    const pt = pointAt(e);
+    if (enh.mode === 'crop') {
+      const handle = e.target.closest && e.target.closest('.enh-handle');
+      const c = enh.params.crop || { x: 0, y: 0, w: 1, h: 1 };
+      const inside = pt.u >= c.x && pt.u <= c.x + c.w && pt.v >= c.y && pt.v <= c.y + c.h;
+      enh.drag = { h: handle ? handle.dataset.h : inside ? 'move' : 'new', start: pt, orig: Object.assign({}, c) };
+      return;
+    }
+    if (enh.mode === 'spots') { if (e.button === 0) enhSpotClick(pt); return; }
+    enhSplit((e.clientX - f.getBoundingClientRect().left) / f.getBoundingClientRect().width * 100);
+  });
+  f.addEventListener('pointermove', e => {
+    if (enh.mode === 'spots') { enh.cursor = pointAt(e); enhDrawSpots(); return; }
+    if (!f.hasPointerCapture(e.pointerId)) return;
+    if (enh.mode === 'crop') {
+      if (!enh.drag) return;
+      enh.params.crop = enhCropDragTo(enh.drag, pointAt(e));
+      enhDrawCrop();
+      enhInfo();
+      return;
+    }
+    enhSplit((e.clientX - f.getBoundingClientRect().left) / f.getBoundingClientRect().width * 100);
+  });
+  const end = () => { if (enh.drag) { enh.drag = null; enhArm(false); } };
+  f.addEventListener('pointerup', end);
+  f.addEventListener('pointercancel', end);
+  f.addEventListener('pointerleave', () => { if (enh.mode === 'spots' && enh.cursor) { enh.cursor = null; enhDrawSpots(); } });
+  // The mouse wheel over the photo sizes the spot circle while removing spots.
+  f.addEventListener('wheel', e => {
+    if (enh.mode !== 'spots') return;
+    e.preventDefault();
+    const s = $('#enhSpotSize');
+    s.value = Math.max(+s.min, Math.min(+s.max, +s.value + (e.deltaY < 0 ? 1 : -1) * Math.max(1, Math.round(+s.value / 8))));
+    enhInfo();
+    enhDrawSpots();
+  }, { passive: false });
 })();
 // Keys pressed in the enhance view stay there (the lightbox behind it reacts to arrows and Delete).
-$('#enhanceDlg').addEventListener('keydown', e => e.stopPropagation());
-$('#enhanceDlg').addEventListener('cancel', e => { if (enh.saving) e.preventDefault(); });
+// Esc leaves cropping or spot removal first; Enter finishes cropping; Ctrl+Z undoes a spot.
+$('#enhanceDlg').addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape' && enh.mode) { e.preventDefault(); enhSetMode(enh.mode); }
+  else if (e.key === 'Enter' && enh.mode === 'crop' && !(e.target.closest && e.target.closest('button, select, input'))) { e.preventDefault(); enhSetMode('crop'); }
+  else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && enh.hist.length) { e.preventDefault(); enhSpotUndo(); }
+});
+$('#enhanceDlg').addEventListener('cancel', e => {
+  if (enh.saving) { e.preventDefault(); return; }
+  if (enh.mode) { e.preventDefault(); enhSetMode(enh.mode); }
+});
 $('#enhanceDlg').addEventListener('close', () => {
   clearTimeout(enh.armTimer);
-  Object.assign(enh, { id: null, src: null, blur: null, out: null, armed: 0 });
+  if (enh.mode) enhSetMode(enh.mode);
+  Object.assign(enh, { id: null, src: null, healed: null, blur: null, out: null, armed: 0, hist: [], drag: null, cursor: null });
   if ($('#lightbox').open) $('#lbEnhBtn').focus();
 });
 window.addEventListener('resize', () => { if ($('#enhanceDlg').open) enhLayout(); });

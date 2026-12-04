@@ -61,7 +61,11 @@ you can search instantly.
   originals** lists every replaced photo beside its original, or only those with one kind of fix
   (or now smaller than the original).
 - **Enhance and rotate.** Colour, brightness and sharpness fixes from the photo view, and
-  lossless quarter turns (R / Shift+R).
+  lossless quarter turns (R / Shift+R). Enhance also **crops** (free or a fixed shape; on a
+  flatbed scan it finds the print on the white bed and crops to it) and **removes spots**: click a
+  speck, scratch or blemish to cover it from its surroundings, or let **Find dust** mark the
+  small specks in smooth areas such as the sky, then click away any it got wrong. The preview is
+  exactly what is saved. Scans kept as PNG are replaced as PNG under their own name.
 - **Share.** From the photo view (S) or a selection in the gallery: Windows' share window (email,
   nearby devices, Phone Link and other apps), **Facebook**, **Text message**, Copy, or Download
   (several photos as a .zip). Facebook and Text message save the photos to your Downloads folder
