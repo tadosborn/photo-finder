@@ -61,7 +61,8 @@ function Invoke-Retry([scriptblock]$What, [string]$Label, [int]$Tries = 4) {
 
 function Get-Verified([string[]]$urls, [string]$name, [string]$sha256, [string]$agent = 'Wget/1.21 (PhotoFinder build)') {
     # Each download lands in its own folder under the cache, keyed by file name. With several
-    # URLs, the first that answers is used; the sha256 check below applies to whichever it is.
+    # URLs, the first that gives the file with this sha256 is used. (A site can answer with something
+    # else: apachelounge.com sends a web page, status 200, for a build it no longer carries.)
     $dir = Join-Path $cache ($name -replace '[^A-Za-z0-9._-]', '_')
     $file = Join-Path $dir $name
     if ((Test-Path $file) -and $sha256 -and ((Get-FileHash $file -Algorithm SHA256).Hash -eq $sha256.ToUpper())) { return $file }
@@ -69,16 +70,17 @@ function Get-Verified([string[]]$urls, [string]$name, [string]$sha256, [string]$
     for ($i = 0; $i -lt $urls.Count; $i++) {
         Write-Host "  downloading $($urls[$i])"
         $u = $urls[$i]
-        try { Invoke-Retry { Invoke-WebRequest -Uri $u -OutFile $file -UseBasicParsing -UserAgent $agent -TimeoutSec 120 } "download of $name" $(if ($urls.Count -gt 1) { 2 } else { 4 }); break }
+        try { Invoke-Retry { Invoke-WebRequest -Uri $u -OutFile $file -UseBasicParsing -UserAgent $agent -TimeoutSec 120 } "download of $name" $(if ($urls.Count -gt 1) { 2 } else { 4 })
+            if (-not $sha256) { break }
+            $got = (Get-FileHash $file -Algorithm SHA256).Hash
+            if ($got -eq $sha256.ToUpper()) { Write-Host "  sha256 OK $name"; break }
+            Remove-Item $file -Force
+            throw "sha256 mismatch for $name (want $sha256, got $got)"
+        }
         catch {
             if ($i -eq $urls.Count - 1) { throw }
             Write-Host "  failed ($($_.Exception.Message)); trying the next source"
         }
-    }
-    if ($sha256) {
-        $got = (Get-FileHash $file -Algorithm SHA256).Hash
-        if ($got -ne $sha256.ToUpper()) { Remove-Item $file -Force; throw "sha256 mismatch for $name (want $sha256, got $got)" }
-        Write-Host "  sha256 OK $name"
     }
     return $file
 }
