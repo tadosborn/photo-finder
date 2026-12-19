@@ -307,7 +307,14 @@ try {
             pf_json(['ok' => true, 'pets' => $new, 'queued' => $queued, 'stats' => Db::stats()]);
         }
         case 'version': {
-            pf_json(['version' => PF_VERSION, 'installed' => Updater::isInstalled()]);
+            // 'instance' = the id silent-server.vbs gave this start: how launch.vbs and install.ps1
+            // know that this server, not another program on the port, is answering.
+            pf_json(['version' => PF_VERSION, 'installed' => Updater::isInstalled(), 'instance' => (string)getenv('PF_INSTANCE')]);
+        }
+        case 'display_save': {
+            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') pf_json(['error' => 'POST required'], 405);
+            pf_display_save(pf_input_json());
+            pf_json(['ok' => true]);
         }
         case 'update_check': {
             $force = !empty($_GET['force']);

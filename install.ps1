@@ -25,7 +25,7 @@ $account = "$env:USERDOMAIN\$env:USERNAME"
 $bundledPhp = Join-Path $projectDir 'php\php.exe'
 $installed = Test-Path $bundledPhp
 $php = if ($installed) { $bundledPhp } else { 'C:\xampp\php\php.exe' }
-$url = 'http://127.0.0.1:8765/'
+$url = ''   # set by Test-PfServer: silent-server.vbs chooses the port
 # Same rule as pf_data_dir() in lib/util.php: an installed copy keeps its data per user in
 # %LOCALAPPDATA%\Photo Finder (Program Files is read-only); a source checkout uses .\data.
 $dataDir = if ($env:PHOTOFINDER_DATA) { $env:PHOTOFINDER_DATA }
@@ -83,7 +83,7 @@ function Set-ServerEnv {
     # The variables apache\conf\httpd.conf reads (silent-server.vbs sets the same).
     $env:PF_APP = $projectDir.Replace('\', '/')
     $env:PF_DATA = $dataDir.Replace('\', '/')
-    $env:PF_PORT = '8765'
+    $env:PF_PORT = '8765'   # for the config check only; nothing is started on it
     $env:PATH = (Join-Path $projectDir 'php') + ';' + $env:PATH
 }
 
@@ -196,7 +196,7 @@ try {
     if ($installed) {
         Register-PfTask 'PhotoFinderServer' `
             (New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "`"$(Join-Path $projectDir 'silent-server.vbs')`"" -WorkingDirectory $projectDir) `
-            $atLogon ([TimeSpan]::Zero) 'Photo Finder web app on http://127.0.0.1:8765 (this PC only). Starts at sign-in.'
+            $atLogon ([TimeSpan]::Zero) 'Photo Finder web app (on 127.0.0.1, this PC only). Starts at sign-in.'
     }
     Register-PfTask 'PhotoFinderWorker' `
         (New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "`"$(Join-Path $projectDir 'silent-worker.vbs')`"" -WorkingDirectory $projectDir) `
@@ -240,17 +240,31 @@ if (-not (Get-OwnPhp 'worker.php')) {
     Start-ScheduledTask -TaskName 'PhotoFinderWorker'
 }
 function Test-PfServer {
-    try { return (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "${url}api.php?action=version").StatusCode -eq 200 } catch { return $false }
+    # The port and the id silent-server.vbs gave this start. The id must come back: another
+    # program, or another Windows user's Photo Finder, could be what answers on that port.
+    try {
+        $l = @(Get-Content -LiteralPath (Join-Path $dataDir 'server-port.txt') -ErrorAction Stop)
+        if ($l.Count -lt 2 -or -not $l[1]) { return $false }
+        $script:url = "http://127.0.0.1:$($l[0])/"
+        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$($script:url)api.php?action=version"
+        return ($r.Content | ConvertFrom-Json).instance -eq $l[1]
+    } catch { return $false }
 }
+$notStarted = ''
 if ($installed) {
     $up = $false
     for ($attempt = 1; $attempt -le 2 -and -not $up; $attempt++) {
         if ($attempt -eq 2) {
-            # One retry: a just-stopped server can take a moment to release the port.
+            # One retry: files that were just replaced can still be held by antivirus.
             Write-Step 'Web app not answering yet; starting it again.' 'Yellow'
             Start-ScheduledTask -TaskName 'PhotoFinderServer'
         }
-        for ($i = 0; $i -lt 20 -and -not $up; $i++) { Start-Sleep -Milliseconds 500; $up = Test-PfServer }
+        # silent-server.vbs tries other ports when its own is taken, and ends when it is done.
+        for ($i = 0; $i -lt 80 -and -not $up; $i++) {
+            Start-Sleep -Milliseconds 500
+            $up = Test-PfServer
+            if (-not $up -and $i -ge 4 -and (Get-ScheduledTask -TaskName 'PhotoFinderServer').State -ne 'Running') { break }
+        }
     }
     if ($up) { Write-Step "Web app is running at $url" 'Green' }
     else {
@@ -263,14 +277,23 @@ if ($installed) {
             Write-Step "Web server check FAILED: $($r.Output)" 'Red'
             Exit-Setup 1
         }
-        $why = if ($r.TimedOut) { 'its check did not finish within 90 s' } else { 'its configuration is OK' }
-        Write-Step "Web app did not answer at $url ($why); see $(Join-Path $dataDir 'server.log')" 'Yellow'
+        $startLog = "$(Get-Content -LiteralPath (Join-Path $dataDir 'server-start.log') -Raw -ErrorAction SilentlyContinue)"
+        $notStarted = if ($startLog -match 'AH00072') { 'every network port it tried is in use by another program.' }
+                      elseif ($startLog -match '\[web server stopped\]') { 'it stopped: ' + (($startLog -replace '\[web server stopped\]', '') -replace '\s+', ' ').Trim() }
+                      else { 'it did not answer in time.' }
+        Write-Step "Web app did not start: $notStarted" 'Yellow'
     }
 }
 Set-Progress 95 'starting the background indexer'
 Start-Sleep -Seconds 1
 if (Get-OwnPhp 'worker.php') { Write-Step 'Worker is running.' 'Green' } else { Write-Step 'Worker did not start yet; the web app retries it when you start indexing.' 'Yellow' }
 
+if ($notStarted) {
+    # Exit code 2: everything is in place, but the web server is not running. Setup says so.
+    Set-Progress 95 'starting the web server'
+    Write-Step "Photo Finder's web server did not start: $notStarted" 'Red'
+    Exit-Setup 2
+}
 Set-Progress 100 'done'
 Write-Step 'Setup complete.' 'Green'
 Exit-Setup 0

@@ -87,6 +87,14 @@ Source: "{#StageDir}\app\uninstall.ps1"; DestDir: "{tmp}"; DestName: "pf-stop.ps
 Name: "{autoprograms}\Photo Finder"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\launch.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\photofinder.ico"; Comment: "Search your photos"
 Name: "{autodesktop}\Photo Finder"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\launch.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\photofinder.ico"; Tasks: desktopicon
 
+[Registry]
+; photofinder: links (Settings > Updates offers one to bookmark) run the launcher, which finds the
+; port. The link's own text is not passed on, so a web page can do no more than open the app.
+Root: HKLM; Subkey: "Software\Classes\photofinder"; ValueType: string; ValueName: ""; ValueData: "URL:Photo Finder"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\photofinder"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKLM; Subkey: "Software\Classes\photofinder\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\photofinder.ico"
+Root: HKLM; Subkey: "Software\Classes\photofinder\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{sys}\wscript.exe"" ""{app}\launch.vbs"""
+
 [Run]
 Filename: "{sys}\wscript.exe"; Parameters: """{app}\launch.vbs"""; Description: "Open Photo Finder now"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
@@ -550,7 +558,10 @@ begin
   Log('install.ps1 exit ' + IntToStr(Code) + '; last step: ' + ProgressStep + '; last message: ' + ProgressMessage);
   DeleteFile(ProgressFile);
   if DirsFile <> '' then DeleteFile(DirsFile);
-  if Code <> 0 then
+  if Code = 2 then
+    SuppressibleMsgBox('Photo Finder is installed, but it is not running yet.' + #13#10#13#10 + ProgressMessage + #13#10#13#10 +
+      'Restart the PC, then open Photo Finder from the Start menu. Details are in %LOCALAPPDATA%\Photo Finder\install.log', mbError, MB_OK, IDOK)
+  else if Code <> 0 then
   begin
     LogFile := '%LOCALAPPDATA%\Photo Finder\install.log';
     if ProgressStep <> '' then

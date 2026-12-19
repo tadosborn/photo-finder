@@ -5,6 +5,7 @@ require_once __DIR__ . '/lib/Db.php';
 require_once __DIR__ . '/lib/version.php';
 require_once __DIR__ . '/lib/Deblur.php';   // Deblur::ENLARGE_MAX_SIDE for the photo view's Enlarge button
 require_once __DIR__ . '/lib/Video.php';    // Video::FFMPEG for Settings' download size
+require_once __DIR__ . '/lib/Updater.php';  // Updater::isInstalled
 Db::get();
 $settings = pf_load_settings();
 $apiKeySet = $settings['api_key'] !== '';
@@ -31,6 +32,8 @@ $apiKeySet = $settings['api_key'] !== '';
   button.primary { background: var(--primary-bg); border-color: var(--primary-bg); color:#fff; }
   button.primary:hover { background: var(--primary-bg-hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
+  #pfLink { background: var(--panel2); border: 1px solid var(--line); color: var(--text); padding: 8px 14px; border-radius: 8px; font-size: 13px; text-decoration: none; cursor: grab; }
+  #pfLink:hover { background: #2a303d; }
   .pill { background: var(--panel2); border: 1px solid var(--line); padding: 4px 10px; border-radius: 999px; font-size: 12px; color: var(--mute); }
   .pill .num { color: var(--text); font-weight: 600; }
   .pill.ok .num { color: var(--ok); }
@@ -1033,6 +1036,11 @@ $apiKeySet = $settings['api_key'] !== '';
           <span id="updateStatus" class="hint" style="flex:1; margin:0;">Version <?= htmlspecialchars(PF_VERSION) ?></span>
           <button type="button" id="checkUpdatesBtn">Check now</button>
         </div>
+<?php if (Updater::isInstalled()): ?>
+        <label>Bookmark</label>
+        <div class="set-row"><a id="pfLink" href="photofinder:open" draggable="true">Photo Finder</a></div>
+        <div class="hint">Drag this link to your bookmarks bar. It starts Photo Finder if it is not running and opens it, like the Start menu. (A bookmark of this page itself stops working if Photo Finder has to move to another port, because another program is using its own.) The browser asks the first time whether to open Photo Finder.</div>
+<?php endif; ?>
       </div>
 
       <div class="set-pane" role="tabpanel" id="setPane-fixblur" aria-labelledby="setTab-fixblur" hidden>
@@ -1736,6 +1744,34 @@ async function api(action, opts = {}) {
   return data;
 }
 
+// How the page was last set up (order, details on/off, slideshow options...), saved with Photo
+// Finder's own settings: the browser's storage belongs to one address, and the port can change.
+const prefs = {
+  saved: <?= json_encode((object)pf_display_load(), JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE) ?>,
+  changed: {}, timer: null,
+  get(k) { return Object.hasOwn(this.saved, k) ? this.saved[k] : null; },
+  set(k, v) {
+    v = String(v);
+    if (this.get(k) === v) return;
+    this.saved[k] = this.changed[k] = v;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.send(), 300);
+  },
+  send() {
+    clearTimeout(this.timer);
+    if (!Object.keys(this.changed).length) return;
+    const body = JSON.stringify(this.changed);
+    this.changed = {};
+    // keepalive: still sent when the page is being closed.
+    fetch('api.php?action=display_save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+  },
+};
+addEventListener('pagehide', () => prefs.send());
+// Up to 1.0.42 these were in the browser's storage: bring them over once.
+if (!Object.keys(prefs.saved).length) {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('pf.')) prefs.set(k, localStorage.getItem(k));
+}
+
 let shownIndexed = null, lastNewPhotosRefresh = 0;   // showNewPhotos: what the gallery last showed
 function setStats(s) {
   if (!s) return;
@@ -1919,8 +1955,8 @@ function escapeHtml(s) {
 // sort_date (from the server) is the camera date "YYYY-MM-DDTHH:MM:SS", or just "YYYY" when only
 // the photo's folder gives a year, or null when nothing does.
 const view = {
-  sort: localStorage.getItem('pf.sort') || 'new',
-  group: localStorage.getItem('pf.group') || 'month',
+  sort: prefs.get('pf.sort') || 'new',
+  group: prefs.get('pf.group') || 'month',
   days: 0,          // Show: only photos updated in the last N days (0 = all). Not kept: a filter left on would hide photos next time.
   only: '',         // Show: 'fixed' = only photos a fix replaced, each beside its kept original
   media: '',        // the Photos / Videos switch: 'photo', 'video' or '' (both). Not kept, like Show.
@@ -3351,7 +3387,7 @@ new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && view.more
   .observe($('#moreWrap'));
 $('#sortSel').value = view.sort;
 $('#groupSel').value = view.group;
-$('#sortSel').addEventListener('change', () => { view.sort = $('#sortSel').value; view.autoSort = null; localStorage.setItem('pf.sort', view.sort); doSearch(); });
+$('#sortSel').addEventListener('change', () => { view.sort = $('#sortSel').value; view.autoSort = null; prefs.set('pf.sort', view.sort); doSearch(); });
 // Show: recently updated photos. Turning it on orders them by the change, newest first (unless the
 // order was chosen by hand meanwhile, turning it off goes back to the order before).
 // The Photos / Videos switch (and the header's Videos count, which turns Videos on and off).
@@ -3367,31 +3403,31 @@ document.querySelectorAll('#mediaSwitch button').forEach(b => b.addEventListener
 function setDetails(on) {
   $('#results').classList.toggle('no-details', !on);
   document.querySelectorAll('#detailsSwitch button').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.details === '1') === on)));
-  localStorage.setItem('pf.details', on ? '1' : '0');
+  prefs.set('pf.details', on ? '1' : '0');
 }
 document.querySelectorAll('#detailsSwitch button').forEach(b => b.addEventListener('click', () => setDetails(b.dataset.details === '1')));
-setDetails(localStorage.getItem('pf.details') !== '0');
+setDetails(prefs.get('pf.details') !== '0');
 // The photo view's Info button (and the I key): the description and photo details over the
 // photo, or the photo alone. Kept for the next photo and the next visit.
 function lbSetInfo(on) {
   $('#lightbox').classList.toggle('no-meta', !on);
   $('#lbInfoBtn').setAttribute('aria-pressed', String(on));
-  localStorage.setItem('pf.lbInfo', on ? '1' : '0');
+  prefs.set('pf.lbInfo', on ? '1' : '0');
   lbFitVideo();
 }
 $('#lbInfoBtn').addEventListener('click', () => lbSetInfo($('#lightbox').classList.contains('no-meta')));
-lbSetInfo(localStorage.getItem('pf.lbInfo') !== '0');
+lbSetInfo(prefs.get('pf.lbInfo') !== '0');
 
 // ---- Slideshow: the photos of the view (its search, Show and Photos / Videos, in its order), or
 // the selected ones; from the gallery's button or from the photo view (from that photo). The
 // options (delay, transition, order, captions, videos) are kept. Two picture layers: the next
 // photo is loaded in full first, then comes in over the last one.
 const ss = { all: [], list: [], i: 0, timer: null, playing: true, cur: null, seq: 0, idle: null, info: new Map(), returnTo: null };
-const ssOpt = (k, d) => localStorage.getItem('pf.ss.' + k) ?? d;
+const ssOpt = (k, d) => prefs.get('pf.ss.' + k) ?? d;
 function ssSave() {
-  for (const [k, el] of [['delay', '#ssDelay'], ['trans', '#ssTrans'], ['order', '#ssOrder']]) localStorage.setItem('pf.ss.' + k, $(el).value);
-  localStorage.setItem('pf.ss.captions', $('#ssCaptions').checked ? '1' : '0');
-  localStorage.setItem('pf.ss.videos', $('#ssVideos').checked ? '1' : '0');
+  for (const [k, el] of [['delay', '#ssDelay'], ['trans', '#ssTrans'], ['order', '#ssOrder']]) prefs.set('pf.ss.' + k, $(el).value);
+  prefs.set('pf.ss.captions', $('#ssCaptions').checked ? '1' : '0');
+  prefs.set('pf.ss.videos', $('#ssVideos').checked ? '1' : '0');
 }
 function ssOrderList(keepId) {
   let l = ss.all.filter(x => $('#ssVideos').checked || x.media !== 'video');
@@ -3656,7 +3692,7 @@ $('#recentSel').addEventListener('change', () => {
   $('#sortSel').value = view.sort;
   doSearch();
 });
-$('#groupSel').addEventListener('change', () => { view.group = $('#groupSel').value; localStorage.setItem('pf.group', view.group); doSearch(); });
+$('#groupSel').addEventListener('change', () => { view.group = $('#groupSel').value; prefs.set('pf.group', view.group); doSearch(); });
 $('#searchBtn').addEventListener('click', () => doSearch());
 $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
 
@@ -6683,7 +6719,7 @@ function bOpen(src) {
   $('#bEnlarge').checked = def.includes('enlarge');
   $('#bCount').textContent = `${ids.length.toLocaleString()} ${ids.length === 1 ? 'photo' : 'photos'} selected. Fixes to make, in this order:`;
   $('#bAi').checked = false;
-  const saved = localStorage.getItem('pf.batchEngine');
+  const saved = prefs.get('pf.batchEngine');
   const chosen = ['local', 'chain', 'cloud', 'quick'].includes(saved);
   bSetEngine(chosen ? saved : 'local');
   $('#bAi').disabled = true;
@@ -6694,11 +6730,11 @@ function bOpen(src) {
     if (!r.cloud && bEngine() !== 'local') bSetEngine('local');
     // Nothing chosen yet: the recommended way when cloud AI is set up (1.0.36).
     else if (r.cloud && !chosen) bSetEngine('quick');
-    $('#bFalSeedvr').checked = !!r.fal && localStorage.getItem('pf.batchSeedvr') !== '0';
-    $('#bFalTopaz').checked = !!r.fal && localStorage.getItem('pf.batchTopaz') !== '0';
+    $('#bFalSeedvr').checked = !!r.fal && prefs.get('pf.batchSeedvr') !== '0';
+    $('#bFalTopaz').checked = !!r.fal && prefs.get('pf.batchTopaz') !== '0';
     $('#bAi').disabled = !r.available;
     $('#bAi').checked = !!r.available;
-    $('#bAuto').checked = localStorage.getItem('pf.batchAuto') !== '0';
+    $('#bAuto').checked = prefs.get('pf.batchAuto') !== '0';
     $('#bAuto').disabled = !$('#bAi').checked || $('#bAi').disabled;
     $('#bAiNote').textContent = r.available
       ? '(Claude compares every version, checking close-ups of faces for distortion; uses the Claude key that describes your photos)'
@@ -6711,9 +6747,9 @@ function bOpen(src) {
   $('#batchDlg').showModal();
 }
 ['#bDeblur', '#bColor', '#bEnlarge', '#bAi'].forEach(s => $(s).addEventListener('change', bEstimate));
-document.querySelectorAll('input[name="bEngine"]').forEach(r => r.addEventListener('change', () => { localStorage.setItem('pf.batchEngine', bEngine()); bEstimate(); }));
-$('#bAuto').addEventListener('change', () => localStorage.setItem('pf.batchAuto', $('#bAuto').checked ? '1' : '0'));
-[['#bFalSeedvr', 'pf.batchSeedvr'], ['#bFalTopaz', 'pf.batchTopaz']].forEach(([c, k]) => $(c).addEventListener('change', () => { localStorage.setItem(k, $(c).checked ? '1' : '0'); bEstimate(); }));
+document.querySelectorAll('input[name="bEngine"]').forEach(r => r.addEventListener('change', () => { prefs.set('pf.batchEngine', bEngine()); bEstimate(); }));
+$('#bAuto').addEventListener('change', () => prefs.set('pf.batchAuto', $('#bAuto').checked ? '1' : '0'));
+[['#bFalSeedvr', 'pf.batchSeedvr'], ['#bFalTopaz', 'pf.batchTopaz']].forEach(([c, k]) => $(c).addEventListener('change', () => { prefs.set(k, $(c).checked ? '1' : '0'); bEstimate(); }));
 $('#bAi').addEventListener('change', () => { $('#bAuto').disabled = !$('#bAi').checked || $('#bAi').disabled; });
 $('#bAll').addEventListener('change', () => {
   ['#bDeblur', '#bColor', '#bEnlarge'].forEach(s => { $(s).checked = $('#bAll').checked; });
@@ -6745,8 +6781,8 @@ function shOpen(ids, rows) {
     th.appendChild(img);
   });
   if (n > 12) th.insertAdjacentHTML('beforeend', `<span>and ${(n - 12).toLocaleString()} more</span>`);
-  $('#shSize').value = localStorage.getItem('pf.shareSize') === 'small' ? 'small' : 'full';
-  $('#shLoc').checked = localStorage.getItem('pf.shareLoc') === '1';
+  $('#shSize').value = prefs.get('pf.shareSize') === 'small' ? 'small' : 'full';
+  $('#shLoc').checked = prefs.get('pf.shareLoc') === '1';
   $('#shCopy').hidden = n !== 1 || !window.ClipboardItem;
   $('#shDownload').textContent = n === 1 ? 'Download' : 'Download (.zip)';
   $('#shareDlg').showModal();
@@ -6911,8 +6947,8 @@ $('#shCopy').addEventListener('click', async () => {
     $('#shStatus').textContent = 'Could not copy: ' + e.message;
   }
 });
-$('#shSize').addEventListener('change', () => { localStorage.setItem('pf.shareSize', $('#shSize').value); shPrepare(); });
-$('#shLoc').addEventListener('change', () => { localStorage.setItem('pf.shareLoc', $('#shLoc').checked ? '1' : '0'); shPrepare(); });
+$('#shSize').addEventListener('change', () => { prefs.set('pf.shareSize', $('#shSize').value); shPrepare(); });
+$('#shLoc').addEventListener('change', () => { prefs.set('pf.shareLoc', $('#shLoc').checked ? '1' : '0'); shPrepare(); });
 $('#shClose').addEventListener('click', () => $('#shareDlg').close());
 $('#shareDlg').addEventListener('close', () => { sh.seq++; sh.files = null; sh.set = null; });
 function lbShare() {
@@ -7231,11 +7267,11 @@ peArm($('#peForgetBtn'), 'Click again: forget every face and name', async () => 
 });
 
 // ---- The photo view's faces (F): a box round each face, its name under it; click to name it ----
-const lbf = { on: localStorage.getItem('pf.lbFaces') === '1', seq: 0, faces: [], scanned: false };
+const lbf = { on: prefs.get('pf.lbFaces') === '1', seq: 0, faces: [], scanned: false };
 $('#lbFacesBtn').setAttribute('aria-pressed', String(lbf.on));
 function lbFacesToggle() {
   lbf.on = !lbf.on;
-  localStorage.setItem('pf.lbFaces', lbf.on ? '1' : '0');
+  prefs.set('pf.lbFaces', lbf.on ? '1' : '0');
   $('#lbFacesBtn').setAttribute('aria-pressed', String(lbf.on));
   lbFacesLoad();
 }
@@ -7263,6 +7299,7 @@ function lbFacesDraw() {
   layer.hidden = false;
   if (!lbf.faces.length) {
     layer.innerHTML = `<span class="lb-face-none">${lbf.scanned ? 'No faces found in this photo.' : 'Faces not found yet: open People to find them.'}</span>`;
+    lbFaceNotePlace();
     return;
   }
   lbf.faces.forEach(f => {
@@ -7277,6 +7314,14 @@ function lbFacesDraw() {
     layer.appendChild(b);
   });
 }
+// The "no faces" note: at the top of the photo, but below the buttons (which can take several rows).
+function lbFaceNotePlace() {
+  const note = document.querySelector('#lbFaceLayer .lb-face-none');
+  if (!note || !$('#lightbox').open) return;
+  const under = document.querySelector('#lightbox .lb-tools').getBoundingClientRect().bottom + 10;
+  note.style.top = Math.max(12, under - $('#lbFaceLayer').getBoundingClientRect().top) + 'px';
+}
+new ResizeObserver(lbFaceNotePlace).observe(document.querySelector('#lightbox .lb-tools'));
 $('#lbImg').addEventListener('load', lbFacesDraw);
 window.addEventListener('resize', () => { if (lbf.on && $('#lightbox').open) lbFacesDraw(); });
 function lbFacePopClose() { const p = $('#lbFacePop'); if (p) p.remove(); }

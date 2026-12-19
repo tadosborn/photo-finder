@@ -106,7 +106,7 @@ final class Updater {
 
         // Launched through ShellExecute (PowerShell's Start-Process), never as a child of
         // this server. A child inherits the server's handles, including its listening socket
-        // on 8765 and its log file: the installer then holds the port open without answering
+        // and its log file: the installer then holds the port open without answering
         // and the restarted server cannot open its log, so it never comes back (seen in
         // testing). ShellExecute passes no handles, and it is also what raises the UAC
         // prompt that a Program Files install needs. The short-lived PowerShell in between

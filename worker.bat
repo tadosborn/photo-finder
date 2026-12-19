@@ -6,7 +6,7 @@ cd /d "%~dp0"
 set "PF_PHP=%~dp0php\php.exe"
 if not exist "%PF_PHP%" set "PF_PHP=c:\xampp\php\php.exe"
 echo Photo Finder worker starting. Leave this window open.
-echo (Use http://127.0.0.1:8765/ to control it.)
+echo (Open Photo Finder to control it.)
 echo.
 "%PF_PHP%" worker.php
 echo.

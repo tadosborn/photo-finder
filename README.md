@@ -100,8 +100,10 @@ you can search instantly.
 - **Find photos on this PC.** Searches your user folders for pictures outside your photo
   folders and offers to move them in, with undo.
 - **Self-contained.** One installer with its own web server (Apache), PHP, SQLite and ExifTool;
-  nothing else to install. Runs in the background and opens in your browser at
-  `http://127.0.0.1:8765`, reachable from this PC only.
+  nothing else to install. Runs in the background and opens in your browser, reachable from this
+  PC only. It uses port 8765, or another free port when some other program has that one; the
+  Start menu entry always opens the right one, and so does the `photofinder:` link in
+  Settings > Updates, made for your bookmarks bar.
 - **Signed updates.** Photo Finder checks this repository's GitHub releases when it opens (you
   can turn this off) and installs an update only after verifying the maintainer's signature.
 

@@ -74,6 +74,32 @@ function pf_save_settings(array $settings): void {
     file_put_contents(PF_SETTINGS_FILE, json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 }
 
+/** How the page was last set up (order, details on/off, slideshow options...). Kept here rather than
+ *  in the browser, which ties what it stores to the address: the port can change between starts. */
+function pf_display_load(): array {
+    $d = is_file(PF_DATA . '/display.json') ? json_decode((string)file_get_contents(PF_DATA . '/display.json'), true) : null;
+    return is_array($d) ? $d : [];
+}
+
+/** Adds the given choices to the saved ones; anything that is not a short text under a pf.* name is ignored. */
+function pf_display_save(array $in): array {
+    if (!is_dir(PF_DATA)) mkdir(PF_DATA, 0777, true);
+    $h = fopen(PF_DATA . '/display.json', 'c+');
+    if (!$h) throw new RuntimeException('Could not save the display settings.');
+    flock($h, LOCK_EX);   // two tabs may save at once
+    $d = json_decode((string)stream_get_contents($h), true);
+    if (!is_array($d)) $d = [];
+    foreach ($in as $k => $v) {
+        if (!is_string($k) || !preg_match('/^pf\.[A-Za-z.]{1,30}$/D', $k) || !is_string($v) || strlen($v) > 60) continue;
+        if (isset($d[$k]) || count($d) < 60) $d[$k] = $v;
+    }
+    rewind($h);
+    ftruncate($h, 0);
+    fwrite($h, json_encode($d, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_FORCE_OBJECT));
+    fclose($h);
+    return $d;
+}
+
 function pf_norm_path(string $p): string {
     $p = str_replace('\\', '/', $p);
     return rtrim($p, '/');
