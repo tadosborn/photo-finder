@@ -18,7 +18,7 @@ you can search instantly.
   photo view. The Photos / Videos switch above the gallery (or the Videos count in the header)
   shows only videos, or only photos. Videos a browser cannot play as they are (.avi, .wmv, some phone videos) get a
   playback copy; the original is never changed. Share, Delete and Embed metadata (MP4 and MOV)
-  work for videos too; Fix blur, Enhance, Rotate, People and Clean up are for photos. The first
+  work for videos too; Fix blur, Enhance, Rotate, Flip, People and Clean up are for photos. The first
   video downloads FFmpeg, a free video tool (about 114 MB, once).
 - **Searchable descriptions.** Each photo gets a description, tags and any text visible in it
   (signs, documents), plus GPS location, capture date and face names from the photo's own
@@ -60,8 +60,9 @@ you can search instantly.
   each fix with its date and the size before and after. **Show: Fixed photos, with their
   originals** lists every replaced photo beside its original, or only those with one kind of fix
   (or now smaller than the original).
-- **Enhance and rotate.** Colour, brightness and sharpness fixes from the photo view, and
-  lossless quarter turns (R / Shift+R). Enhance also **crops** (free or a fixed shape; on a
+- **Enhance, rotate and flip.** Colour, brightness and sharpness fixes from the photo view,
+  lossless quarter turns (R / Shift+R) and a lossless left-to-right **Flip** (M) for mirror
+  images, such as a selfie whose writing reads backwards. Enhance also **crops** (free or a fixed shape; on a
   flatbed scan it finds the print on the white bed and crops to it) and **removes spots**: click a
   speck, scratch or blemish to cover it from its surroundings, or let **Find dust** mark the
   small specks in smooth areas such as the sky, then click away any it got wrong. The preview is
@@ -91,7 +92,7 @@ you can search instantly.
 - **Details on / off.** The switch above the gallery shows each photo's description and file
   path under it, or the photos only; the photo view's **Info** button (or the I key) does the
   same for the description and details over a photo. Both are remembered.
-- **Recently updated.** Show only the photos added, described, edited, rotated or fixed in the
+- **Recently updated.** Show only the photos added, described, edited, rotated, flipped or fixed in the
   last day, 7 days or 30 days, newest change first.
 - **One picture, one place.** The gallery shows each photo once: the versions Fix blur, Enlarge
   and batches save, and the originals kept when you replace one, stay out of it (Clean up's

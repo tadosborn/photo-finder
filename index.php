@@ -274,6 +274,10 @@ $apiKeySet = $settings['api_key'] !== '';
   dialog.lightbox .lb-fix-btn { background: rgba(0,0,0,0.75); color: #fff; border: none; border-radius: 20px; padding: 8px 14px; cursor: pointer; font-size: 13px; }
   dialog.lightbox .lb-fix-btn:hover { background: rgba(0,0,0,0.92); }
   dialog.lightbox .lb-fix-btn:focus-visible { outline: 2px solid #9dbcff; outline-offset: 2px; }
+  dialog.lightbox .lb-flip-btn { background: rgba(0,0,0,0.75); color: #fff; border: none; border-radius: 20px; padding: 8px 14px; cursor: pointer; font-size: 13px; }
+  dialog.lightbox .lb-flip-btn:hover { background: rgba(0,0,0,0.92); }
+  dialog.lightbox .lb-flip-btn:focus-visible { outline: 2px solid #9dbcff; outline-offset: 2px; }
+  dialog.lightbox .lb-flip-btn:disabled { opacity: 0.6; cursor: wait; }
   dialog.lightbox .lb-rot-btn { width: 36px; height: 36px; padding: 0; border-radius: 50%; background: rgba(0,0,0,0.75); color: #fff; border: none; cursor: pointer; font-size: 20px; line-height: 1; }
   dialog.lightbox .lb-rot-btn:hover { background: rgba(0,0,0,0.92); }
   dialog.lightbox .lb-rot-btn:focus-visible { outline: 2px solid #9dbcff; outline-offset: 2px; }
@@ -823,7 +827,7 @@ $apiKeySet = $settings['api_key'] !== '';
       <button type="button" data-details="1" aria-pressed="true" title="Show each photo's description and details under it">Details on</button>
       <button type="button" data-details="0" aria-pressed="false" title="Show the photos only">Off</button>
     </span>
-    <select id="recentSel" title="Only what Photo Finder recently added, described, edited, rotated or replaced with a fix">
+    <select id="recentSel" title="Only what Photo Finder recently added, described, edited, rotated, flipped or replaced with a fix">
       <option value="0">All</option>
       <option value="1">Updated in the last day</option>
       <option value="7">Updated in the last 7 days</option>
@@ -1134,6 +1138,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <button class="lb-enl-btn" id="lbEnlBtn" type="button" title="Make a larger, sharper copy of a small photo with AI">Enlarge</button>
     <button class="lb-rot-btn lb-rot-l" id="lbRotL" type="button" title="Rotate left (Shift+R)" aria-label="Rotate left">⟲</button>
     <button class="lb-rot-btn lb-rot-r" id="lbRotR" type="button" title="Rotate right (R)" aria-label="Rotate right">⟳</button>
+    <button class="lb-flip-btn" id="lbFlipBtn" type="button" title="Flip left to right: puts a mirror image (backwards writing) the right way round (M)">⇆ Flip</button>
     <button class="lb-fix-btn" id="lbFixBtn" type="button" title="Make a sharper copy of a blurred photo with AI">Fix blur</button>
     <button class="lb-enh-btn" id="lbEnhBtn" type="button" title="Fix colour, brightness and contrast; sharpen slightly soft photos">✨ Enhance</button>
     <button class="lb-faces-btn" id="lbFacesBtn" type="button" aria-pressed="false" title="Show who is in this photo, and name the faces (F)">👤 Faces</button>
@@ -1152,7 +1157,7 @@ $apiKeySet = $settings['api_key'] !== '';
     <div class="tags" id="lbWhere"></div>
     <div class="tags" id="lbPath"></div>
     <div class="lb-details" id="lbDetails"></div>
-    <div class="tags" id="lbKeys" style="margin-top:8px; opacity:0.8;">Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · P: slideshow · Enter: full screen · E: edit · F: faces · S: share · Esc: close</div>
+    <div class="tags" id="lbKeys" style="margin-top:8px; opacity:0.8;">Arrow keys: navigate · R / Shift+R: rotate · M: flip · I: toggle info · P: slideshow · Enter: full screen · E: edit · F: faces · S: share · Esc: close</div>
   </div>
   <div class="lb-editor" id="lbEditor">
     <h3>Edit metadata <span class="manual-badge" id="lbManualBadge" style="display:none">manually edited — worker won't overwrite</span></h3>
@@ -2304,11 +2309,11 @@ function openLightbox(idx) {
   if (video) lbShowVideo(r); else lbShowImage(r);
   // Enlarge is for small photos; when the size is not known the server decides.
   $('#lbEnlBtn').hidden = video || !!(r.width && r.height && Math.max(r.width, r.height) > DB_ENLARGE_MAX);
-  // Fix blur, Enhance, Rotate and Faces are for photos.
-  ['#lbRotL', '#lbRotR', '#lbFixBtn', '#lbEnhBtn', '#lbFacesBtn'].forEach(s => { $(s).hidden = video; });
+  // Fix blur, Enhance, Rotate, Flip and Faces are for photos.
+  ['#lbRotL', '#lbRotR', '#lbFlipBtn', '#lbFixBtn', '#lbEnhBtn', '#lbFacesBtn'].forEach(s => { $(s).hidden = video; });
   $('#lbKeys').textContent = video
     ? 'Arrow keys: navigate · Space: play / pause · I: toggle info · P: slideshow · Enter: full screen · E: edit · S: share · Esc: close'
-    : 'Arrow keys: navigate · R / Shift+R: rotate · I: toggle info · P: slideshow · Enter: full screen · E: edit · F: faces · S: share · Esc: close';
+    : 'Arrow keys: navigate · R / Shift+R: rotate · M: flip · I: toggle info · P: slideshow · Enter: full screen · E: edit · F: faces · S: share · Esc: close';
   $('#lbShareBtn').title = video ? 'Share this video: Facebook, email, nearby devices and other apps, or download (S)' : 'Share this photo: Facebook, a text message, email, nearby devices and other apps, copy or download (S)';
   $('#lbDelBtn').title = video ? 'Move this video to the Recycle Bin (Del)' : 'Move this photo, with its saved versions and kept original, to the Recycle Bin (Del)';
   $('#lbDesc').textContent = r.description || '';
@@ -2559,6 +2564,7 @@ document.addEventListener('keydown', e => {
   }
   else if (e.key === 'r' && !isVideoRow(lastResults[lbIndex])) { e.preventDefault(); lbRotate('cw'); }
   else if (e.key === 'R' && !isVideoRow(lastResults[lbIndex])) { e.preventDefault(); lbRotate('ccw'); }
+  else if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !e.altKey && !isVideoRow(lastResults[lbIndex])) { e.preventDefault(); lbRotate('flip'); }
   else if (e.key === 'Delete') { e.preventDefault(); deleteCurrentInLightbox(); }
   else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !isVideoRow(lastResults[lbIndex])) { e.preventDefault(); lbFacesToggle(); }
   else if ((e.key === 's' || e.key === 'S') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); lbShare(); }
@@ -7408,16 +7414,18 @@ $('#bStart').addEventListener('click', async () => {
   }
 });
 
-// ---- Rotate (lib/Rotate.php): a quarter turn, lossless (only the EXIF Orientation tag changes) ----
+// ---- Rotate and Flip (lib/Rotate.php): a quarter turn, or left to right; lossless (only the EXIF
+// Orientation tag changes). dir: 'cw', 'ccw' or 'flip'.
 let lbRotating = false;
 async function lbRotate(dir) {
   if (lbIndex < 0 || lbRotating || !lastResults[lbIndex]) return;
   const r = lastResults[lbIndex];
-  if (!/\.jpe?g$/i.test(r.path || '')) { toast('Rotating works for JPEG photos only.', 'err', 4000); return; }
+  const flip = dir === 'flip';
+  if (!/\.jpe?g$/i.test(r.path || '')) { toast((flip ? 'Flipping' : 'Rotating') + ' works for JPEG photos only.', 'err', 4000); return; }
   lbRotating = true;
-  $('#lbRotL').disabled = $('#lbRotR').disabled = true;
+  $('#lbRotL').disabled = $('#lbRotR').disabled = $('#lbFlipBtn').disabled = true;
   try {
-    const res = await api('rotate', { body: { id: r.id, dir } });
+    const res = flip ? await api('flip', { body: { id: r.id } }) : await api('rotate', { body: { id: r.id, dir } });
     const row = Object.assign({}, r, res.image);
     lastResults[lbIndex] = row;
     lbShowImage(row);
@@ -7428,11 +7436,12 @@ async function lbRotate(dir) {
     toast(e.message, 'err', 5000);
   } finally {
     lbRotating = false;
-    $('#lbRotL').disabled = $('#lbRotR').disabled = false;
+    $('#lbRotL').disabled = $('#lbRotR').disabled = $('#lbFlipBtn').disabled = false;
   }
 }
 $('#lbRotL').addEventListener('click', e => { e.stopPropagation(); lbRotate('ccw'); });
 $('#lbRotR').addEventListener('click', e => { e.stopPropagation(); lbRotate('cw'); });
+$('#lbFlipBtn').addEventListener('click', e => { e.stopPropagation(); lbRotate('flip'); });
 
 $('#lbFixBtn').addEventListener('click', e => {
   e.stopPropagation();

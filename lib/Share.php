@@ -110,8 +110,8 @@ final class Share {
                     $args = ['-TagsFromFile', pf_norm_path($path), '-all:all', '-unsafe', '-ICC_Profile', '-IPTC:CodedCharacterSet',
                              '--XMP-hdrgm:all', '--XMP-GContainer:all', '--XMP-GCamera:all', '--ThumbnailImage', '--PreviewImage',
                              '-ExifIFD:ExifImageWidth=' . $w, '-ExifIFD:ExifImageHeight=' . $h];
-                    // GD turned the pixels upright for Orientation 3, 6 and 8 (Thumb::applyOrientation).
-                    if (in_array($orient, [3, 6, 8], true)) $args[] = '-IFD0:Orientation#=1';
+                    // GD turned (or mirrored) the pixels as the photo shows (Thumb::applyOrientation).
+                    if ($orient >= 2 && $orient <= 8) $args[] = '-IFD0:Orientation#=1';
                     if ($scrub) array_push($args, ...self::NO_LOCATION);
                     array_push($args, '-o', pf_norm_path($dest), pf_norm_path($gdFile));
                     // If ExifTool fails, the bare copy is shared instead: it has no metadata at all,
@@ -206,7 +206,7 @@ final class Share {
     }
 
     /** Write photo $src at most SMALL_SIDE on its long side, upright, to $dest. Returns the EXIF
-     *  Orientation it had (the pixels are turned for 3, 6 and 8), or null if it cannot be read. */
+     *  Orientation it had (the pixels are turned or mirrored to match), or null if it cannot be read. */
     private static function shrink(string $src, string $dest, string $outExt): ?int {
         $info = @getimagesize($src);
         if (!$info) return null;

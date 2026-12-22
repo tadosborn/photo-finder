@@ -172,15 +172,26 @@ final class Thumb {
         };
     }
 
+    /** $im (as read from photo $path) as it shows: its EXIF Orientation applied. */
     public static function applyOrientation(\GdImage $im, string $path): \GdImage {
         if (!function_exists('exif_read_data')) return $im;
         $exif = @exif_read_data($path);
         if (!$exif || empty($exif['Orientation'])) return $im;
-        return match ((int)$exif['Orientation']) {
-            3 => imagerotate($im, 180, 0) ?: $im,
-            6 => imagerotate($im, -90, 0) ?: $im,
-            8 => imagerotate($im, 90, 0) ?: $im,
-            default => $im,
-        };
+        return self::orient($im, (int)$exif['Orientation']);
+    }
+
+    /** The image as displayed for EXIF Orientation 1..8: all eight, the mirrored ones (2, 4, 5, 7,
+     *  as Flip makes) too. Before 1.0.44 thumbnails, screen copies and Share turned only 3, 6 and 8. */
+    public static function orient(\GdImage $im, int $o): \GdImage {
+        if ($o === 2) { imageflip($im, IMG_FLIP_HORIZONTAL); return $im; }
+        if ($o === 3) return imagerotate($im, 180, 0) ?: $im;
+        if ($o === 4) { imageflip($im, IMG_FLIP_VERTICAL); return $im; }
+        if ($o >= 5 && $o <= 8) {
+            $r = imagerotate($im, $o === 8 ? 90 : -90, 0) ?: $im;     // 5,6,7: 90° clockwise; 8: counter-clockwise
+            if ($o === 5) imageflip($r, IMG_FLIP_HORIZONTAL);          // transpose
+            if ($o === 7) imageflip($r, IMG_FLIP_VERTICAL);            // transverse
+            return $r;
+        }
+        return $im;
     }
 }

@@ -229,18 +229,21 @@ final class People {
             6 => [1 - $y - $h, $x, $h, $w],
             8 => [$y, 1 - $x - $w, $h, $w],
             3 => [1 - $x - $w, 1 - $y - $h, $w, $h],
+            2 => [1 - $x - $w, $y, $w, $h],              // mirrored (Flip)
+            4 => [$x, 1 - $y - $h, $w, $h],              // mirrored upside down
+            5 => [$y, $x, $h, $w],                       // transpose
+            7 => [1 - $y - $h, 1 - $x - $w, $h, $w],     // transverse
             default => [$x, $y, $w, $h],
         };
     }
 
-    /** The other way: a box as the photo shows, in its stored frame (what face regions use). */
+    /** The other way: a box as the photo shows, in its stored frame (what face regions use).
+     *  2, 3, 4, 5 and 7 undo themselves; 6 and 8 undo each other. */
     public static function toStored(array $b, int $o): array {
-        [$x, $y, $w, $h] = $b;
         return match ($o) {
-            6 => [$y, 1 - $x - $w, $h, $w],
-            8 => [1 - $y - $h, $x, $h, $w],
-            3 => [1 - $x - $w, 1 - $y - $h, $w, $h],
-            default => [$x, $y, $w, $h],
+            6 => self::toUpright($b, 8),
+            8 => self::toUpright($b, 6),
+            default => self::toUpright($b, $o),
         };
     }
 
@@ -367,6 +370,12 @@ final class People {
             $b = $dir === 'cw' ? [1 - $y - $h, $x, $h, $w] : [$y, 1 - $x - $w, $h, $w];
             $up->execute([':x' => $b[0], ':y' => $b[1], ':w' => $b[2], ':h' => $b[3], ':id' => $f['id']]);
         }
+        self::invalidate($id);
+    }
+
+    /** Photo $id was flipped left to right (a mirror image): its faces move with it, then are found again. */
+    public static function flipped(string $id): void {
+        Db::get()->prepare('UPDATE face SET x = 1 - x - w WHERE image_id = :id')->execute([':id' => $id]);
         self::invalidate($id);
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/util.php';
 require_once __DIR__ . '/Db.php';
 require_once __DIR__ . '/Indexer.php';
+require_once __DIR__ . '/Thumb.php';
 
 /**
  * "Find photos on this PC" and gather them into the photo library.
@@ -1099,12 +1100,7 @@ final class Consolidate {
             };
         }
         if (!$im) return null;
-        $im = match ($orient) {
-            3 => imagerotate($im, 180, 0) ?: $im,
-            6 => imagerotate($im, -90, 0) ?: $im,
-            8 => imagerotate($im, 90, 0) ?: $im,
-            default => $im,
-        };
+        $im = Thumb::orient($im, $orient);
         $w = imagesx($im);
         $h = imagesy($im);
         $ratio = 112 / max($w, $h, 1);

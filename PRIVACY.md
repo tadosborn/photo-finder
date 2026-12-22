@@ -142,7 +142,7 @@ Photo Finder's web interface listens on `127.0.0.1` only and refuses requests fr
 websites. It changes your photo files only when you ask it to: **Embed metadata** writes the
 descriptions and tags into the files; **Enhance** saves a copy (or, if you choose, replaces the
 original, which is kept next to it as "name (original).jpg"); **Fix blur** and **Enlarge** save each
-version as a copy and, if you choose, replace the original the same way; **Rotate** changes only the photo's orientation tag; **Find photos on this
+version as a copy and, if you choose, replace the original the same way; **Rotate** and **Flip** change only the photo's orientation tag; **Find photos on this
 PC** moves the photos you tick into your photo folder; deleting photos, including from **Clean
 up**, moves them to the Recycle Bin (from the gallery and the photo view, together with the
 photo's saved versions and kept original, which the gallery does not show).
