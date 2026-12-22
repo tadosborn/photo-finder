@@ -101,7 +101,11 @@ $apacheUrls = @("https://www.apachelounge.com/download/$ApacheBuild") + @($Apach
 $apacheZip = Get-Verified $apacheUrls $apacheName $ApacheSha256 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) PhotoFinder-build'
 Write-Host "  Apache $apacheName"
 
-$exifVer = (Invoke-Retry { Invoke-RestMethod 'https://exiftool.org/ver.txt' } 'ExifTool version check').ToString().Trim()
+# Read as text: Invoke-RestMethod parses "13.70" as the number 13.7 (no such zip; CI failed 2026-12-22).
+$exifRaw = (Invoke-Retry { Invoke-WebRequest 'https://exiftool.org/ver.txt' -UseBasicParsing } 'ExifTool version check').Content
+if ($exifRaw -is [byte[]]) { $exifRaw = [Text.Encoding]::ASCII.GetString($exifRaw) }
+$exifVer = $exifRaw.Trim()
+if ($exifVer -notmatch '^\d+\.\d+$') { throw "unexpected exiftool.org/ver.txt content: $exifVer" }
 $exifName = "exiftool-${exifVer}_64.zip"
 $sums = (Invoke-Retry { Invoke-WebRequest 'https://exiftool.org/checksums.txt' -UseBasicParsing } 'ExifTool checksums').Content
 if ($sums -is [byte[]]) { $sums = [Text.Encoding]::ASCII.GetString($sums) }
